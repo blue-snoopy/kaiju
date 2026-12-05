@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<!-- Kaiju · SPDX-License-Identifier: GPL-3.0-or-later · Copyright (C) 2026 blue-snoopy -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kaiju</title>
+<link rel="icon" href="static/logo.svg">
+<style>
+/* *arr dark theme palette */
+:root {
+  --page:#202020; --header:#2a2a2a; --sidebar:#2a2a2a; --sidebar-active:#333; --toolbar:#262626;
+  --card:#333; --card-hover:#3a3a3a; --border:#3c3c3c; --row:#2a2a2a; --row-alt:#262626;
+  --text:#ccc; --text-strong:#eee; --dim:#909293;
+  --accent:#5ad18a;                     /* Kaiju green (Sonarr blue, Radarr yellow…) */
+  --ok:#27c24c; --missing:#f05050; --dl:#7a43b6; --queued:#5d9cec; --warn:#ffa500; --grey:#909293;
+}
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html,body { margin:0; height:100%; background:var(--page); color:var(--text); font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; }
+a { color:var(--accent); text-decoration:none; }
+button { font:inherit; }
+
+/* header */
+header { position:fixed; inset:0 0 auto 0; height:60px; background:var(--header); display:flex; align-items:center; z-index:20; box-shadow:0 0 6px #0008; }
+.logo { width:210px; display:flex; align-items:center; gap:10px; padding-left:20px; color:var(--text-strong); font-size:20px; font-weight:700; }
+.logo img { width:32px; height:32px; }
+.gsearch { position:relative; flex:0 1 320px; }
+.gsearch input { width:100%; background:transparent; border:0; border-bottom:1px solid #555; color:var(--text-strong); padding:8px 4px 8px 30px; font:inherit; outline:none; }
+.gsearch input:focus { border-color:var(--accent); }
+.gsearch svg { position:absolute; left:4px; top:9px; fill:var(--dim); }
+.gsearch .drop { position:absolute; top:42px; left:0; right:0; background:var(--card); border-radius:4px; box-shadow:0 4px 12px #000a; display:none; max-height:420px; overflow:auto; }
+.gsearch .drop div { display:flex; gap:10px; padding:6px 10px; cursor:pointer; align-items:center; }
+.gsearch .drop div:hover, .gsearch .drop div.sel { background:var(--card-hover); }
+.gsearch .drop img { width:30px; height:45px; object-fit:cover; border-radius:2px; background:#222; }
+.hright { margin-left:auto; padding-right:20px; color:var(--dim); font-size:13px; display:flex; gap:16px; align-items:center; }
+.burger { display:none; background:none; border:0; color:var(--text); font-size:22px; padding:0 14px; cursor:pointer; }
+
+/* sidebar */
+nav { position:fixed; top:60px; bottom:0; left:0; width:210px; background:var(--sidebar); overflow:auto; z-index:15; }
+nav a { display:flex; align-items:center; gap:12px; padding:12px 24px; color:var(--text); border-left:3px solid transparent; }
+nav a:hover { color:var(--accent); }
+nav a.active { color:var(--accent); border-left-color:var(--accent); background:var(--sidebar-active); }
+nav a.sub { padding:7px 24px 7px 56px; font-size:13px; }
+nav a.sub.active { border-left-color:transparent; background:none; }
+nav .ico { width:20px; text-align:center; }
+nav .badge { margin-left:auto; background:var(--dl); color:#fff; border-radius:10px; padding:0 7px; font-size:11px; }
+nav .badge.warn { background:var(--warn); color:#000; }
+
+/* page */
+main { margin:60px 0 0 210px; min-height:calc(100% - 60px); }
+.toolbar { position:sticky; top:60px; z-index:10; height:60px; background:var(--toolbar); display:flex; align-items:stretch; padding:0 10px; border-bottom:1px solid #1c1c1c; }
+.tb { background:none; border:0; color:var(--text); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; padding:0 12px; min-width:70px; cursor:pointer; font-size:11px; }
+.tb:hover { color:var(--accent); } .tb.on { color:var(--accent); }
+.tb:disabled { opacity:.4; cursor:default; color:var(--text); }
+.tb .i { font-size:18px; line-height:1; }
+.tbsep { width:1px; background:#3a3a3a; margin:12px 6px; }
+.tbr { margin-left:auto; display:flex; }
+.content { padding:20px; }
+h1.pt { font-size:20px; color:var(--text-strong); font-weight:400; margin:0 0 14px; }
+
+/* poster grid */
+.grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--pw,160px),1fr)); gap:16px; }
+.pcard { background:var(--card); border-radius:4px; overflow:hidden; cursor:pointer; box-shadow:0 0 10px #0005; transition:transform .1s; position:relative; }
+.pcard:hover { transform:translateY(-2px); background:var(--card-hover); }
+.pimg { aspect-ratio:2/3; background:#222 center/cover; position:relative; }
+.pimg img { width:100%; height:100%; object-fit:cover; display:block; }
+.pimg .ph { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:10px; text-align:center; color:var(--dim); }
+.pbar { height:5px; background:var(--grey); position:relative; }
+.pbar i { position:absolute; inset:0 auto 0 0; background:inherit; }
+.pinfo { padding:6px 8px 8px; }
+.pinfo .t { color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pinfo .s { color:var(--dim); font-size:12px; display:flex; justify-content:space-between; flex-wrap:wrap; gap:2px 6px; min-width:0; }
+.pinfo .s .q { max-width:100%; overflow:hidden; text-overflow:ellipsis; }
+.ribbon { position:absolute; top:6px; right:6px; font-size:11px; padding:1px 6px; border-radius:2px; background:#000b; color:#fff; }
+.q { display:inline-block; padding:0 6px; border-radius:2px; font-size:12px; background:#4a4a4a; color:#ddd; white-space:nowrap; }
+.q.k4 { background:var(--ok); color:#fff; } .q.dl { background:var(--dl); color:#fff; } .q.warn { background:var(--warn); color:#000; }
+.q.miss { background:var(--missing); color:#fff; }
+
+svg { width:1em; height:1em; fill:currentColor; vertical-align:-0.125em; }
+nav .ico svg { width:18px; height:18px; } .tb .i svg { width:18px; height:18px; }
+/* tables */
+table { width:100%; border-collapse:collapse; }
+th { text-align:left; font-weight:400; color:var(--dim); padding:8px; border-bottom:1px solid var(--border); white-space:nowrap; }
+td { padding:8px; border-bottom:1px solid #2e2e2e; vertical-align:middle; }
+tr:hover td { background:#2b2b2b; }
+td.title { color:var(--text-strong); }
+.prog { height:16px; background:#444; border-radius:3px; overflow:hidden; position:relative; min-width:120px; }
+.prog i { position:absolute; inset:0 auto 0 0; background:var(--dl); }
+.prog span { position:relative; font-size:11px; color:#fff; padding-left:6px; line-height:16px; }
+.icon-btn { background:none; border:0; color:var(--dim); cursor:pointer; padding:2px 6px; font-size:15px; }
+.icon-btn:hover { color:var(--accent); }
+.st { display:inline-flex; align-items:center; gap:6px; }
+.dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+.tip { position:relative; cursor:help; }
+.tip:hover::after { content:attr(data-tip); position:absolute; z-index:50; right:0; top:22px; width:max-content; max-width:380px; white-space:pre-wrap;
+  background:#111; color:#eee; padding:6px 8px; border-radius:4px; font-size:12px; box-shadow:0 2px 8px #000; }
+.empty { color:var(--dim); text-align:center; padding:60px 20px; }
+.err { background:var(--missing); color:#fff; padding:8px 12px; border-radius:4px; margin-bottom:12px; display:none; }
+
+/* modal */
+.modal-bg { position:fixed; inset:0; background:#000a; z-index:40; display:none; align-items:flex-start; justify-content:center; overflow:auto; padding:40px 12px; }
+.modal { background:var(--page); width:min(1100px,100%); border-radius:6px; overflow:hidden; box-shadow:0 0 30px #000; }
+.mhead { position:relative; min-height:260px; background:#111 center/cover; }
+.mhead::before { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#141414f2 30%,#141414b0); }
+.mhead .in { position:relative; display:flex; gap:24px; padding:24px; }
+.mhead img { width:160px; border-radius:4px; box-shadow:0 0 10px #000; align-self:flex-start; }
+.mhead h2 { margin:0; font-size:28px; color:#fff; font-weight:400; }
+.mhead .meta { color:#bbb; margin:6px 0 10px; display:flex; gap:12px; flex-wrap:wrap; }
+.mhead .ov { color:#ccc; max-width:720px; }
+.mhead .labels { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0; }
+.lbl { background:#ffffff14; border-radius:4px; padding:4px 10px; font-size:13px; }
+.lbl b { color:var(--dim); font-weight:400; margin-right:6px; }
+.mclose { position:absolute; right:12px; top:8px; z-index:2; background:none; border:0; color:#fff; font-size:26px; cursor:pointer; }
+.mbody { padding:16px 24px 24px; }
+.btn { background:var(--accent); border:0; color:#0d1a12; padding:8px 16px; border-radius:4px; cursor:pointer; font-weight:700; }
+.btn.sec { background:#444; color:#ddd; font-weight:400; }
+.btn:disabled { opacity:.5; cursor:default; }
+.log li { color:var(--dim); margin:3px 0; }
+.log b { color:var(--text); font-weight:400; }
+.settings dl { display:grid; grid-template-columns:220px 1fr; gap:10px 20px; max-width:900px; }
+.settings dt { color:var(--dim); } .settings dd { margin:0; color:var(--text-strong); }
+.settings h3 { color:var(--text-strong); font-weight:400; border-bottom:1px solid var(--border); padding-bottom:6px; margin:28px 0 14px; }
+.legend { display:flex; gap:18px; flex-wrap:wrap; color:var(--dim); font-size:12px; margin-top:20px; }
+
+
+.wiz { max-width:820px; } .wizlogo { width:64px; height:64px; display:block; margin-bottom:10px; }
+.wizsteps { display:flex; gap:18px; margin:18px 0 22px; color:var(--dim); } .wizsteps .on { color:var(--accent); font-weight:700; } .wizsteps .done { color:var(--text); }
+body.unconfigured #qbadge { display:none; }
+/* settings forms (*arr FieldSet / FormGroup) */
+.dim { color:var(--dim); }
+.form fieldset { border:0; margin:0 0 26px; padding:0; max-width:1000px; }
+.form legend { width:100%; font-size:19px; color:var(--text-strong); border-bottom:1px solid var(--border); padding-bottom:6px; margin-bottom:16px; }
+.frow { display:flex; gap:24px; margin-bottom:16px; padding-left:8px; border-left:3px solid transparent; }
+.frow.changed { border-left-color:var(--accent); }
+.frow.bad { border-left-color:var(--missing); }
+.flabel { flex:0 0 230px; text-align:right; color:var(--text-strong); padding-top:7px; font-weight:700; }
+.flabel.adv { color:var(--warn); }
+.fctl { flex:1; max-width:600px; min-width:0; }
+.fhelp { color:var(--dim); font-size:12.5px; margin-top:5px; }
+.ferr { color:var(--missing); font-size:12.5px; margin-top:5px; }
+.linkbtn { background:none; border:0; color:var(--dim); font-size:12px; padding:0; margin-top:4px; cursor:pointer; text-decoration:underline; }
+.linkbtn:hover { color:var(--accent); }
+.in { width:100%; background:#333; border:1px solid #444; border-radius:4px; color:var(--text-strong); padding:7px 10px; font:inherit; outline:none; }
+.in:focus { border-color:var(--accent); box-shadow:0 0 0 2px #5ad18a33; }
+select.in { appearance:auto; }
+.inwrap { display:flex; align-items:center; gap:8px; } .in.num { max-width:140px; } .unit { color:var(--dim); }
+.switch { position:relative; display:inline-block; width:44px; height:24px; margin-top:4px; cursor:pointer; }
+.switch input { opacity:0; width:0; height:0; }
+.switch span { position:absolute; inset:0; background:#555; border-radius:12px; transition:.15s; }
+.switch span::before { content:""; position:absolute; width:18px; height:18px; left:3px; top:3px; background:#eee; border-radius:50%; transition:.15s; }
+.switch input:checked + span { background:var(--accent); }
+.switch input:checked + span::before { transform:translateX(20px); }
+.switch input:focus-visible + span { box-shadow:0 0 0 2px #5ad18a66; }
+.tags { display:flex; flex-wrap:wrap; gap:6px; background:#333; border:1px solid #444; border-radius:4px; padding:5px; min-height:36px; align-items:center; cursor:text; }
+.tags input { flex:1; min-width:120px; background:none; border:0; outline:none; color:var(--text-strong); font:inherit; padding:2px 4px; }
+.chip { background:#4a4a4a; color:#eee; border-radius:3px; padding:2px 4px 2px 8px; font-size:13px; display:inline-flex; align-items:center; gap:4px; }
+.chip button { background:none; border:0; color:#bbb; cursor:pointer; font-size:15px; line-height:1; padding:0 3px; }
+.chip button:hover { color:var(--missing); }
+.maprow { display:flex; gap:8px; align-items:center; margin-bottom:6px; } .maprow .in { flex:1; }
+.addsel { background:#2b2b2b; color:var(--dim); border:1px dashed #555; border-radius:3px; font:inherit; font-size:13px; padding:2px 4px; }
+dl.about { display:grid; grid-template-columns:150px 1fr; gap:8px 20px; margin:0; } dl.about dt { color:var(--dim); text-align:right; } dl.about dd { margin:0; }
+.tb.on { color:var(--accent); }
+.toast { position:fixed; right:20px; bottom:20px; background:var(--ok); color:#fff; padding:10px 16px; border-radius:4px; box-shadow:0 4px 12px #0008;
+  transform:translateY(20px); opacity:0; transition:.25s; z-index:60; }
+.toast.bad { background:var(--missing); } .toast.show { transform:none; opacity:1; }
+@media (max-width:820px) { .frow { flex-direction:column; gap:6px; } .flabel { flex:none; text-align:left; padding-top:0; } dl.about { grid-template-columns:1fr; } dl.about dt { text-align:left; } }
+
+@media (max-width:820px) {
+  .logo span, .hright .space { display:none; } .logo { width:auto; padding-left:6px; }
+  .burger { display:block; }
+  nav { transform:translateX(-100%); transition:transform .2s; } nav.open { transform:none; }
+  main { margin-left:0; }
+  .grid { --pw:105px !important; gap:10px; }
+  .content { padding:12px; }
+  .pinfo .s { flex-direction:column; }
+  .pinfo .s .q { align-self:flex-start; font-size:11px; }
+  .hide-sm { display:none; }
+  .mhead img { display:none; }
+  .tb { min-width:52px; padding:0 6px; }
+}
+</style>
+</head>
+<body>
+<header>
+  <button class="burger" onclick="$('nav').classList.toggle('open')">☰</button>
+  <div class="logo"><img src="static/logo.svg" alt=""><span>Kaiju</span></div>
+  <div class="gsearch">
+    <svg width="16" height="16" viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>
+    <input id="gs" placeholder="Search" autocomplete="off">
+    <div class="drop" id="gsdrop"></div>
+  </div>
+  <div class="hright"><span class="space" id="space"></span></div>
+</header>
+
+<nav id="nav">
+  <a href="#/movies" data-top="movies"><span class="ico" data-i="film"></span>Movies</a>
+  <a href="#/queue" data-top="activity"><span class="ico" data-i="clock"></span>Activity<span class="badge" id="qbadge" hidden></span></a>
+  <a href="#/queue" data-p="queue" data-parent="activity" class="sub">Queue</a>
+  <a href="#/history" data-p="history" data-parent="activity" class="sub">History</a>
+  <a href="#/settings/upgrading" data-top="settings"><span class="ico" data-i="cog"></span>Settings</a>
+  <a href="#/settings/upgrading" data-p="settings/upgrading" data-parent="settings" class="sub">Upgrading</a>
+  <a href="#/settings/babysitting" data-p="settings/babysitting" data-parent="settings" class="sub">Babysitting</a>
+  <a href="#/settings/releases" data-p="settings/releases" data-parent="settings" class="sub">Releases</a>
+  <a href="#/settings/connect" data-p="settings/connect" data-parent="settings" class="sub">Connect</a>
+  <a href="#/settings/general" data-p="settings/general" data-parent="settings" class="sub">General</a>
+  <a href="#/system/status" data-top="system"><span class="ico" data-i="pulse"></span>System<span class="badge warn" id="sysbadge" hidden>!</span></a>
+  <a href="#/system/status" data-p="system/status" data-parent="system" class="sub">Status</a>
+  <a href="#/system/events" data-p="system/events" data-parent="system" class="sub">Events</a>
+</nav>
+
+<main><div id="view"></div></main>
+
+<div class="modal-bg" id="modalbg" onclick="if(event.target===this)closeModal()"><div class="modal" id="modal"></div></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const gb = b => b ? (b / 1e9).toFixed(b >= 1e11 ? 0 : 1) + " GB" : "-";
+const ago = t => { if (!t) return "-"; const s = Date.now()/1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s/60) + " min ago" : s < 129600 ? Math.round(s/3600) + " h ago" : Math.round(s/86400) + " d ago"; };
+const I = {
+  film:'<svg viewBox="0 0 24 24"><path d="M4 3h2v2h12V3h2v18h-2v-2H6v2H4V3zm2 4v4h12V7H6zm0 6v4h12v-4H6z"/></svg>',
+  clock:'<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 1 0 20 10 10 0 0 1 0-20zm0 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16zm1 3v5.4l4 2.4-1 1.7-5-3V7h2z"/></svg>',
+  cog:'<svg viewBox="0 0 24 24"><path d="M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3h-4l-.4 2.9a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1L11 21h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5-2.2-1.6zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg>',
+  user:'<svg viewBox="0 0 24 24"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10zm0 2c-4.4 0-9 2.2-9 5v3h18v-3c0-2.8-4.6-5-9-5z"/></svg>',
+  search:'<svg viewBox="0 0 24 24"><path d="M15.5 14h-.8l-.3-.3A6.5 6.5 0 1 0 14 15.5l.3.3v.8l5 5 1.5-1.5-5-5zm-6 0a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9z"/></svg>',
+  x:'<svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>',
+  refresh:'<svg viewBox="0 0 24 24"><path d="M17.6 6.4A8 8 0 1 0 19.7 14h-2.1a6 6 0 1 1-1.4-6.2L13 11h7V4l-2.4 2.4z"/></svg>',
+  check:'<svg viewBox="0 0 24 24"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>',
+  up:'<svg viewBox="0 0 24 24"><path d="M12 3 4 11h5v10h6V11h5z"/></svg>',
+  grid:'<svg viewBox="0 0 24 24"><path d="M3 3h8v8H3V3zm10 0h8v8h-8V3zM3 13h8v8H3v-8zm10 0h8v8h-8v-8z"/></svg>',
+  sort:'<svg viewBox="0 0 24 24"><path d="M7 3 3 7h3v14h2V7h3L7 3zm10 18 4-4h-3V3h-2v14h-3l4 4z"/></svg>',
+  filter:'<svg viewBox="0 0 24 24"><path d="M3 4h18l-7 8.5V20l-4-2v-5.5z"/></svg>',
+  dl:'<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>',
+  warn:'<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>',
+  box:'<svg viewBox="0 0 24 24"><path d="M21 7 12 2 3 7v10l9 5 9-5V7zm-9 12.7L5 15.8V8.7l7 3.9v7.1z"/></svg>',
+  stop:'<svg viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></svg>',
+  pulse:'<svg viewBox="0 0 24 24"><path d="M3 13h4l2-6 4 12 2.5-8 1.5 2h4v2h-5l-.6-.8L13 21 9 9l-.6 2H3z"/></svg>',
+  save:'<svg viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></svg>',
+  eye:'<svg viewBox="0 0 24 24"><path d="M12 5C6 5 2 12 2 12s4 7 10 7 10-7 10-7-4-7-10-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8z"/></svg>',
+  undo:'<svg viewBox="0 0 24 24"><path d="M12.5 8A9 9 0 0 0 4 12.3V8H2v8h8v-2H5.4A7 7 0 0 1 19 15l2-.6A9 9 0 0 0 12.5 8z"/></svg>',
+  export:'<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5v2zm7-18-7 7h4v6h6V9h4l-7-7z"/></svg>',
+  dot:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/></svg>',
+};
+const ACTIVE = ["searching","downloading","importing","attention"];
+const STATE = {
+  searching:  {txt:"Searching",   col:"var(--queued)", ico:I.search},
+  downloading:{txt:"Downloading", col:"var(--dl)",     ico:I.dl},
+  importing:  {txt:"Importing",   col:"var(--dl)",     ico:I.box},
+  attention:  {txt:"Needs a look",col:"var(--warn)",   ico:I.warn},
+  done:       {txt:"Upgraded",    col:"var(--ok)",     ico:I.check},
+  cancelled:  {txt:"Stopped",     col:"var(--grey)",   ico:I.stop},
+};
+const S = { movies: [], jobs: [], filter: localStorage.kf || "upgradable", sort: localStorage.ks || "title", size: +localStorage.kz || 160, cfg: null };
+
+const APP = { configured: true, target: null, version: "" };
+const tq = () => APP.target || "target quality";
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const d = j.detail; const e = new Error(typeof d === "string" ? d : d && d.errors ? "Some settings need fixing" : r.statusText); e.fields = d && d.errors; throw e; }
+  return j;
+}
+function flash(msg) { const e = $("#err"); if (e) { e.textContent = msg; e.style.display = "block"; setTimeout(() => e.style.display = "none", 8000); } else alert(msg); }
+
+/* ---------- routing ---------- */
+const routes = { movies: viewMovies, queue: viewQueue, history: viewHistory, settings: viewSettings, system: viewSystem };
+const TOP = { movies:"movies", queue:"activity", history:"activity", settings:"settings", system:"system" };
+let curPath = "";
+function route() {
+  const path = location.hash.replace(/^#\//, "") || "movies";
+  if (SET.dirty() && !path.startsWith("settings/" + SET.section) ) {
+    if (!confirm("You have unsaved settings changes. Leave without saving?")) { history.replaceState(null, "", "#/" + curPath); return; }
+    SET.discard();
+  }
+  curPath = path;
+  const [r, sub] = path.split("/"), top = TOP[r] || "movies";
+  document.querySelectorAll("nav a[data-top]").forEach(a => a.classList.toggle("active", a.dataset.top === top));
+  document.querySelectorAll("nav a.sub").forEach(a => { a.hidden = a.dataset.parent !== top; a.classList.toggle("active", path === a.dataset.p); });
+  $("nav").classList.remove("open");
+  if (!APP.configured && r !== "settings" && r !== "system") { document.querySelectorAll("nav a.sub").forEach(x => x.hidden = true); return viewSetup(); }
+  (routes[r] || viewMovies)(sub);
+}
+window.addEventListener("hashchange", route);
+window.addEventListener("beforeunload", e => { if (SET.dirty()) { e.preventDefault(); e.returnValue = ""; } });
+
+/* ---------- data ---------- */
+async function loadMovies() { S.movies = await api("api/movies"); }
+async function loadJobs(all) { S.jobs = await api("api/jobs" + (all ? "?all=1" : "")); updateBadge(); return S.jobs; }
+function updateBadge() {
+  const act = S.jobs.filter(j => ACTIVE.includes(j.state));
+  const b = $("#qbadge"); b.hidden = !act.length; b.textContent = act.length;
+  b.classList.toggle("warn", act.some(j => j.state === "attention"));
+}
+function jobFor(id) { return S.jobs.find(j => j.movie_id === id); }
+
+/* ---------- Movies (poster grid) ---------- */
+function statusOf(m) {
+  const j = jobFor(m.id), st = j ? j.state : m.job;
+  if (m.is_target) return {col:"var(--ok)", label:m.quality || tq(), cls:"k4", pct:1};
+  if (st && ACTIVE.includes(st)) return {col:STATE[st].col, label:STATE[st].txt, cls: st === "attention" ? "warn" : "dl", pct: j ? (j.progress || 0) : (m.job_progress || 0), active:true};
+  if (!m.quality) return {col:"var(--missing)", label:"Missing", cls:"miss", pct:1};
+  return {col:"var(--grey)", label:m.quality, cls:"", pct:1};
+}
+function filtered() {
+  let ms = S.movies;
+  if (S.filter === "upgradable") ms = ms.filter(m => !m.is_target && m.quality);
+  if (S.filter === "upgrading") ms = ms.filter(m => { const j = jobFor(m.id); return j && ACTIVE.includes(j.state); });
+  if (S.filter === "4k") ms = ms.filter(m => m.is_target);
+  const by = { title: (a, b) => a.title.localeCompare(b.title), year: (a, b) => (b.year||0) - (a.year||0),
+               size: (a, b) => (b.size||0) - (a.size||0), added: (a, b) => String(b.added).localeCompare(String(a.added)) };
+  return ms.slice().sort(by[S.sort]);
+}
+
+async function viewMovies() {
+  $("#view").innerHTML = `
+  <div class="toolbar">
+    <button class="tb" onclick="refreshAll()"><span class="i">${I.refresh}</span>Refresh</button>
+    <button class="tb" id="selBtn" onclick="toggleSelect()"><span class="i">${I.check}</span>Select</button>
+    <button class="tb" id="upSel" onclick="upgradeSelected()" disabled><span class="i">${I.up}</span>Upgrade</button>
+    <div class="tbsep"></div>
+    <div class="tbr">
+      <button class="tb" onclick="cycle('size')"><span class="i">${I.grid}</span>Size</button>
+      <button class="tb" onclick="cycle('sort')"><span class="i">${I.sort}</span><span id="sortL">Sort</span></button>
+      <button class="tb" onclick="cycle('filter')"><span class="i">${I.filter}</span><span id="filtL">Filter</span></button>
+    </div>
+  </div>
+  <div class="content"><div class="err" id="err"></div><div id="grid" class="grid"></div>
+    <div class="legend">
+      <span><i class="dot" style="background:var(--ok)"></i> upgraded (${esc(tq())})</span>
+      <span><i class="dot" style="background:var(--dl)"></i> upgrading</span>
+      <span><i class="dot" style="background:var(--queued)"></i> searching</span>
+      <span><i class="dot" style="background:var(--warn)"></i> needs a look</span>
+      <span><i class="dot" style="background:var(--grey)"></i> not upgraded yet</span>
+      <span><i class="dot" style="background:var(--missing)"></i> no file</span>
+    </div></div>`;
+  if (!S.movies.length) { $("#grid").innerHTML = `<div class="empty" style="grid-column:1/-1">Loading library…</div>`; await Promise.all([loadMovies(), loadJobs()]); }
+  renderGrid();
+}
+let selecting = false; const sel = new Set();
+function renderGrid() {
+  const g = $("#grid"); if (!g) return;
+  g.style.setProperty("--pw", S.size + "px");
+  $("#sortL").textContent = {title:"Title", year:"Year", size:"Size", added:"Added"}[S.sort];
+  $("#filtL").textContent = {all:"All", upgradable:"Not upgraded", upgrading:"Upgrading", "4k":"Upgraded"}[S.filter];
+  const ms = filtered();
+  if (!ms.length) { g.innerHTML = `<div class="empty" style="grid-column:1/-1">No movies match this filter.</div>`; return; }
+  g.innerHTML = ms.map(m => { const st = statusOf(m); return `
+    <div class="pcard" onclick="cardClick(${m.id})" data-id="${m.id}" style="${sel.has(m.id) ? "outline:3px solid var(--accent)" : ""}">
+      <div class="pimg">${m.poster ? `<img src="${esc(m.poster.replace("/original/", "/w342/"))}" loading="lazy" alt="">` : `<div class="ph">${esc(m.title)}</div>`}
+        ${selecting ? `<span class="ribbon">${sel.has(m.id) ? "✔ selected" : "select"}</span>` : ""}</div>
+      <div class="pbar" style="background:#444"><i style="width:${(st.pct*100).toFixed(1)}%;background:${st.col}"></i></div>
+      <div class="pinfo"><div class="t">${esc(m.title)}</div>
+        <div class="s"><span>${m.year ?? ""}</span><span class="q ${st.cls}">${esc(st.label)}</span></div></div>
+    </div>`; }).join("");
+}
+function cycle(what) {
+  const opts = { size:[110,160,220], sort:["title","year","size","added"], filter:["upgradable","upgrading","4k","all"] }[what];
+  const key = { size:"kz", sort:"ks", filter:"kf" }[what];
+  S[what] = opts[(opts.indexOf(S[what]) + 1) % opts.length]; localStorage[key] = S[what]; renderGrid();
+}
+function toggleSelect() { selecting = !selecting; sel.clear(); $("#selBtn").classList.toggle("on", selecting); $("#upSel").disabled = true; renderGrid(); }
+function cardClick(id) {
+  if (!selecting) return openMovie(id);
+  const m = S.movies.find(x => x.id === id); if (m.is_target) return;
+  sel.has(id) ? sel.delete(id) : sel.add(id);
+  $("#upSel").disabled = !sel.size; $("#upSel").lastChild.textContent = sel.size ? `Upgrade ${sel.size}` : "Upgrade";
+  renderGrid();
+}
+async function upgradeSelected() {
+  if (!confirm(`Upgrade ${sel.size} movie(s) to ${tq()}? Roughly ${sel.size * (SET.values?.confirm_bulk_gb || 60)} GB.`)) return;
+  for (const id of sel) { try { await api(`api/upgrade/${id}`, {method:"POST"}); } catch (e) { flash(e.message); } }
+  toggleSelect(); await refreshAll();
+}
+async function refreshAll() { await Promise.all([loadMovies(), loadJobs()]); renderGrid(); }
+
+/* ---------- movie details modal ---------- */
+async function openMovie(id) {
+  const m = S.movies.find(x => x.id === id) || (await api("api/movies")).find(x => x.id === id);
+  const j = jobFor(id), st = statusOf(m), active = j && ACTIVE.includes(j.state);
+  $("#modal").innerHTML = `
+    <div class="mhead" style="background-image:url('${esc(m.fanart)}')"><button class="mclose" onclick="closeModal()">×</button>
+      <div class="in"><img src="${esc(m.poster)}" alt="">
+        <div><h2>${esc(m.title)}</h2>
+          <div class="meta"><span>${m.year ?? ""}</span>${m.runtime ? `<span>${Math.floor(m.runtime/60)}h ${m.runtime%60}m</span>` : ""}
+            ${m.rating ? `<span>IMDb ${m.rating}</span>` : ""}<span>${esc((m.genres||[]).slice(0,3).join(" · "))}</span></div>
+          <div class="labels">
+            <span class="lbl"><b>Path</b>${esc(m.path)}</span>
+            <span class="lbl"><b>Quality</b>${esc(m.quality || "no file")}</span>
+            <span class="lbl"><b>Size</b>${gb(m.size)}</span>
+            <span class="lbl"><b>Status</b><span style="color:${st.col}">${esc(st.label)}</span></span>
+          </div>
+          <div class="ov">${esc(m.overview)}</div>
+          <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
+            ${m.is_target ? `<span class="q k4" style="padding:6px 12px">Already ${esc(m.quality)} ✔</span>` :
+              active ? `<button class="btn" onclick="interactive(${id})">Interactive Search</button>
+                        <button class="btn sec" onclick="jobAct(${id},'retry')">Automatic Search</button>
+                        <button class="btn sec" onclick="jobAct(${id},'cancel')">Stop</button>` :
+              `<button class="btn" onclick="upgradeOne(${id}, this)">Upgrade to ${esc(tq())}</button>`}
+            ${m.in_target_root || m.is_target ? "" : `<span style="color:var(--dim);align-self:center">moves to ${esc(SET.values?.root_folder || "")}</span>`}
+          </div></div></div></div>
+    <div class="mbody">
+      ${j ? `<h3 style="font-weight:400;color:var(--text-strong);margin:0 0 8px">Kaiju history</h3>
+        <ul class="log">${j.log.slice().reverse().map(([t, msg]) => `<li><b>${ago(t)}</b> · ${esc(msg)}</li>`).join("")}</ul>` : `<div style="color:var(--dim)">Not upgraded by Kaiju yet.</div>`}
+      <div id="isearch"></div>
+    </div>`;
+  $("#modalbg").style.display = "flex";
+}
+function closeModal() { $("#modalbg").style.display = "none"; }
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
+async function upgradeOne(id, btn) {
+  btn.disabled = true; btn.textContent = "Starting…";
+  try { await api(`api/upgrade/${id}`, {method:"POST"}); await refreshAll(); openMovie(id); }
+  catch (e) { alert(e.message); btn.disabled = false; btn.textContent = "Upgrade to " + tq(); }
+}
+async function jobAct(id, what) {
+  if (what === "cancel" && !confirm("Stop tracking this upgrade? Radarr keeps the upgrade profile.")) return;
+  await api(`api/jobs/${id}/${what}`, {method:"POST"}); await loadJobs();
+  if ($("#modalbg").style.display === "flex") openMovie(id); route();
+}
+
+/* interactive search: Radarr-style release table */
+async function interactive(id) {
+  const box = $("#isearch");
+  box.innerHTML = `<h3 style="font-weight:400;color:var(--text-strong);margin:20px 0 8px">Interactive Search</h3><div class="empty" style="padding:30px">Searching indexers… (about a minute)</div>`;
+  try {
+    const rels = await api(`api/jobs/${id}/releases`); window._rels = rels;
+    box.innerHTML = `<h3 style="font-weight:400;color:var(--text-strong);margin:20px 0 8px">Interactive Search · ${rels.length} ${esc(tq())} releases</h3>
+    <div style="overflow:auto"><table><tr><th>Source</th><th class="hide-sm">Age</th><th>Title</th><th class="hide-sm">Indexer</th><th>Size</th><th>Peers</th><th class="hide-sm">Score</th><th></th><th></th></tr>
+    ${rels.map((r, i) => `<tr>
+      <td><span class="q" style="background:${r.protocol === "torrent" ? "#00853d" : "#17b1d9"};color:#fff">${r.protocol}</span></td>
+      <td class="hide-sm">${r.age ?? "-"}d</td><td class="title" style="word-break:break-all">${esc(r.title)}</td>
+      <td class="hide-sm">${esc(r.indexer)}</td><td>${gb(r.size)}</td>
+      <td>${r.protocol === "torrent" ? `<span style="color:${r.seeders >= 3 ? "var(--ok)" : "var(--missing)"}">${r.seeders ?? 0}</span> / ${r.leechers ?? 0}` : "-"}</td>
+      <td class="hide-sm">${r.score > 0 ? "+" : ""}${r.score}</td>
+      <td>${r.rejections.length ? `<span class="tip" data-tip="${esc(r.rejections.join("\n"))}" style="color:${r.ok ? "var(--warn)" : "var(--missing)"}">${I.warn}</span>` : ""}</td>
+      <td><button class="icon-btn" title="Grab" onclick="grabRel(${id}, ${i})">${I.dl}</button></td></tr>`).join("")}
+    </table></div>
+    <div style="color:var(--dim);font-size:12px;margin-top:8px">${I.warn} orange = Kaiju would override (DV false positive, cutoff noise) · red = real problem</div>`;
+  } catch (e) { box.innerHTML = `<div class="err" style="display:block">${esc(e.message)}</div>`; }
+}
+async function grabRel(id, i) {
+  const r = window._rels[i];
+  if (!r.ok && !confirm("Radarr rejected this release:\n\n" + r.rejections.join("\n") + "\n\nGrab it anyway?")) return;
+  await api(`api/jobs/${id}/grab`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(r)});
+  await loadJobs(); openMovie(id);
+}
+
+/* ---------- Activity: Queue ---------- */
+async function viewQueue() {
+  $("#view").innerHTML = `<div class="toolbar"><button class="tb" onclick="viewQueue()"><span class="i">${I.refresh}</span>Refresh</button></div>
+    <div class="content"><div class="err" id="err"></div><div id="qt"></div></div>`;
+  await loadJobs(); renderQueue();
+}
+function renderQueue() {
+  const el = $("#qt"); if (!el) return;
+  const js = S.jobs.filter(j => ACTIVE.includes(j.state));
+  if (!js.length) { el.innerHTML = `<div class="empty">Queue is empty. Pick a movie under Movies and hit Upgrade.</div>`; return; }
+  el.innerHTML = `<table><tr><th></th><th>Movie</th><th class="hide-sm">Release</th><th>Status</th><th>Progress</th><th class="hide-sm">Started</th><th>Actions</th></tr>
+  ${js.map(j => { const s = STATE[j.state]; return `<tr>
+    <td><span class="tip" data-tip="${esc(s.txt)}" style="color:${s.col}">${s.ico}</span></td>
+    <td class="title"><a href="javascript:openMovie(${j.movie_id})" style="color:inherit">${esc(j.title)}</a> <span style="color:var(--dim)">${j.year ?? ""}</span></td>
+    <td class="hide-sm" style="word-break:break-all;font-size:12px">${esc(j.release || "-")} ${j.protocol ? `<span class="q">${esc(j.protocol)}</span>` : ""}</td>
+    <td style="font-size:12px">${esc(j.detail)}</td>
+    <td>${["downloading","importing"].includes(j.state) ? `<div class="prog"><i style="width:${(j.progress*100).toFixed(1)}%"></i><span>${(j.progress*100).toFixed(0)}%</span></div>` : "-"}</td>
+    <td class="hide-sm">${ago(j.started)}</td>
+    <td style="white-space:nowrap"><button class="icon-btn" title="Interactive search" onclick="openMovie(${j.movie_id}).then(()=>interactive(${j.movie_id}))">${I.user}</button>
+      <button class="icon-btn" title="Automatic search" onclick="jobAct(${j.movie_id},'retry')">${I.search}</button>
+      <button class="icon-btn" title="Stop" onclick="jobAct(${j.movie_id},'cancel')">${I.x}</button></td></tr>`; }).join("")}</table>`;
+}
+
+/* ---------- Activity: History ---------- */
+async function viewHistory() {
+  $("#view").innerHTML = `<div class="toolbar"><button class="tb" onclick="viewHistory()"><span class="i">${I.refresh}</span>Refresh</button></div>
+    <div class="content"><div id="ht"></div></div>`;
+  const all = await api("api/jobs?all=1");
+  const ev = all.flatMap(j => j.log.map(([t, msg]) => ({t, msg, j}))).sort((a, b) => b.t - a.t).slice(0, 300);
+  const ico = msg => /^Done/.test(msg) ? [I.check,"var(--ok)"] : /^Grabbed/.test(msg) ? [I.dl,"var(--queued)"] : /failed|Needs a look/i.test(msg) ? [I.x,"var(--missing)"]
+                   : /Manual import/.test(msg) ? [I.box,"var(--dl)"] : [I.dot,"var(--dim)"];
+  $("#ht").innerHTML = ev.length ? `<table><tr><th></th><th>Movie</th><th>Event</th><th>Date</th></tr>
+    ${ev.map(e => { const [i, c] = ico(e.msg); return `<tr><td style="color:${c}">${i}</td>
+      <td class="title"><a href="javascript:openMovie(${e.j.movie_id})" style="color:inherit">${esc(e.j.title)}</a></td>
+      <td style="word-break:break-word">${esc(e.msg)}</td><td style="white-space:nowrap">${new Date(e.t*1000).toLocaleString([], {dateStyle:"short", timeStyle:"short"})}</td></tr>`; }).join("")}</table>`
+    : `<div class="empty">No history yet.</div>`;
+}
+
+/* ---------- Settings (editable, *arr style) ---------- */
+const SECTIONS = {
+  upgrading:   {title:"Upgrading",   desc:"What an upgrade does to the movie in Radarr."},
+  babysitting: {title:"Babysitting", desc:"How Kaiju watches an upgrade and when it steps in for Radarr."},
+  releases:    {title:"Releases",    desc:"Which releases Kaiju may grab when it picks one itself."},
+  connect:     {title:"Connect",     desc:"Notifications. Radarr's own ntfy connection still announces imports."},
+  general:     {title:"General",     desc:"Connection to Radarr and how Kaiju runs."},
+};
+const SET = {
+  schema: [], values: null, saved: null, defaults: {}, options: {}, section: "upgrading", errors: {},
+  advanced: localStorage.kadv === "1",
+  dirty() { return !!this.values && this.changedKeys().length > 0; },
+  changedKeys() { return Object.keys(this.values || {}).filter(k => JSON.stringify(this.values[k]) !== JSON.stringify(this.saved[k])); },
+  discard() { if (this.saved) this.values = structuredClone(this.saved); this.errors = {}; },
+};
+async function loadSettings(force) {
+  if (SET.values && !force) return;
+  const r = await api("api/settings");
+  SET.schema = r.schema; SET.values = r.values; SET.saved = structuredClone(r.values); SET.defaults = r.defaults;
+  api("api/settings/options").then(o => { SET.options = o; if (location.hash.startsWith("#/settings")) renderSettingsForm(); }).catch(() => {});
+}
+
+async function viewSettings(section) {
+  SET.section = SECTIONS[section] ? section : "upgrading";
+  $("#view").innerHTML = `<div class="toolbar">
+      <button class="tb" id="saveBtn" onclick="saveSettings()" disabled><span class="i">${I.save}</span><span id="saveL">No Changes</span></button>
+      <button class="tb" id="discardBtn" onclick="SET.discard();renderSettingsForm()" disabled><span class="i">${I.undo}</span>Discard</button>
+      <div class="tbsep"></div>
+      <button class="tb" onclick="testFor()" id="testBtn" hidden><span class="i">${I.check}</span>Test</button>
+      <div class="tbr">
+        <button class="tb ${SET.advanced ? "on" : ""}" id="advBtn" onclick="toggleAdvanced()"><span class="i">${I.eye}</span>${SET.advanced ? "Hide" : "Show"} Advanced</button>
+        <button class="tb" onclick="resetSection()"><span class="i">${I.undo}</span>Defaults</button>
+        <button class="tb" onclick="location.href='api/settings/export'"><span class="i">${I.export}</span>Export</button>
+        <button class="tb" onclick="$('#importFile').click()"><span class="i">${I.dl}</span>Import</button>
+        <input type="file" id="importFile" accept="application/json" hidden onchange="importSettings(this.files[0])">
+      </div></div>
+    <div class="content"><div class="err" id="err"></div><div id="sform" class="form"><div class="empty">Loading settings…</div></div></div>`;
+  try { await loadSettings(); } catch (e) { $("#sform").innerHTML = `<div class="err" style="display:block">${esc(e.message)}</div>`; return; }
+  renderSettingsForm();
+}
+
+function optionsFor(s) {
+  if (Array.isArray(s.options)) return s.options;
+  const kind = String(s.options || "").replace("radarr:", "");
+  return SET.options[kind] || null;
+}
+
+function control(s) {
+  const v = SET.values[s.key], id = "f_" + s.key;
+  switch (s.type) {
+    case "bool":
+      return `<label class="switch"><input type="checkbox" id="${id}" ${v ? "checked" : ""} onchange="setVal('${s.key}', this.checked)"><span></span></label>`;
+    case "int":
+      return `<div class="inwrap"><input class="in num" type="number" id="${id}" value="${esc(v)}" ${s.min != null ? `min="${s.min}"` : ""} ${s.max != null ? `max="${s.max}"` : ""}
+              oninput="setVal('${s.key}', this.value === '' ? '' : Number(this.value), true)">${s.unit ? `<span class="unit">${esc(s.unit)}</span>` : ""}</div>`;
+    case "password":
+      return `<input class="in" type="password" id="${id}" value="${esc(v)}" autocomplete="new-password" onfocus="if(this.value==='********')this.select()" oninput="setVal('${s.key}', this.value, true)">`;
+    case "select": {
+      let opts = optionsFor(s);
+      if (!opts) return `<div class="dim">Loading choices from Radarr…</div>`;
+      if (!opts.some(o => String(o.value) === String(v))) opts = [{value:v, label:`${v} (current)`}, ...opts];
+      return `<select class="in" id="${id}" onchange="setVal('${s.key}', ${s.key === "profile_id" ? "Number(this.value)" : "this.value"})">
+        ${opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(v) ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select>`;
+    }
+    case "tags":
+      return `<div class="tags" onclick="this.querySelector('input').focus()">${(v || []).map((t, i) =>
+          `<span class="chip">${esc(t)}<button onclick="event.stopPropagation();rmTag('${s.key}',${i})" title="Remove">×</button></span>`).join("")}
+        <input placeholder="${v && v.length ? "" : "type and press Enter"}" onkeydown="tagKey(event,'${s.key}')"></div>`;
+    case "multiselect": {
+      const opts = optionsFor(s) || (v || []).map(x => ({value:x, label:x}));
+      const rest = opts.filter(o => !(v || []).includes(o.value));
+      return `<div class="tags">${(v || []).map((t, i) => `<span class="chip">${esc(t)}<button onclick="rmTag('${s.key}',${i})" title="Remove">×</button></span>`).join("")}
+        ${rest.length ? `<select class="addsel" onchange="if(this.value){addTag('${s.key}',this.value)}"><option value="">+ add…</option>
+          ${rest.map(o => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join("")}</select>` : ""}</div>`;
+    }
+    case "mappings":
+      return `<div class="maps">${(v || []).map((m, i) => `<div class="maprow">
+          <input class="in" placeholder="Radarr path, e.g. /movies" value="${esc(m.radarr)}" oninput="mapSet('${s.key}',${i},'radarr',this.value)">
+          <span class="dim">→</span>
+          <input class="in" placeholder="Kaiju path, e.g. /media/movies" value="${esc(m.local)}" oninput="mapSet('${s.key}',${i},'local',this.value)">
+          <button class="icon-btn" title="Remove" onclick="mapDel('${s.key}',${i})">${I.x}</button></div>`).join("")}
+        <button class="btn sec" style="margin-top:4px" onclick="setVal('${s.key}', [...(SET.values['${s.key}'] || []), {radarr:'', local:''}])">+ Add Mapping</button></div>`;
+    default:
+      return `<input class="in" type="text" id="${id}" value="${esc(v)}" oninput="setVal('${s.key}', this.value, true)">`;
+  }
+}
+
+function renderSettingsForm() {
+  const box = $("#sform"); if (!box || !SET.values) return;
+  const sec = SECTIONS[SET.section];
+  const items = SET.schema.filter(s => s.section === SET.section && (SET.advanced || !s.advanced));
+  const hiddenAdv = SET.schema.filter(s => s.section === SET.section && s.advanced && !SET.advanced).length;
+  const groups = [...new Set(items.map(s => s.group))];
+  box.innerHTML = `<h1 class="pt">${sec.title}</h1><p class="dim" style="margin:-8px 0 18px">${sec.desc}</p>
+    ${SET.options.error ? `<div class="err" style="display:block">${esc(SET.options.error)}</div>` : ""}
+    ${groups.map(g => `<fieldset><legend>${esc(g)}</legend>
+      ${items.filter(s => s.group === g).map(s => {
+        const changed = JSON.stringify(SET.values[s.key]) !== JSON.stringify(SET.saved[s.key]);
+        const err = SET.errors[s.key];
+        return `<div class="frow ${changed ? "changed" : ""} ${err ? "bad" : ""}" id="row_${s.key}">
+          <label class="flabel ${s.advanced ? "adv" : ""}" for="f_${s.key}">${esc(s.label)}</label>
+          <div class="fctl">${control(s)}
+            ${err ? `<div class="ferr">${esc(err)}</div>` : ""}
+            ${s.help ? `<div class="fhelp">${esc(s.help)}</div>` : ""}
+            ${JSON.stringify(SET.values[s.key]) !== JSON.stringify(SET.defaults[s.key]) && s.type !== "password" ? `<button class="linkbtn" onclick="setVal('${s.key}', structuredClone(SET.defaults['${s.key}']))">reset to default</button>` : ""}
+          </div></div>`; }).join("")}
+      ${["ntfy", "Discord", "Webhook"].includes(g) && items.some(x => x.group === g && x.key.endsWith("_url")) ? `<div class="frow"><div class="flabel"></div><div class="fctl"><button class="btn sec" onclick="testProvider('${g.toLowerCase()}')">Send Test</button> <span id="res_${g.toLowerCase()}" class="dim"></span></div></div>` : ""}
+      ${g === "Radarr" ? `<div class="frow"><div class="flabel"></div><div class="fctl"><button class="btn sec" onclick="testRadarr()">Test Connection</button> <span id="res_radarr" class="dim"></span></div></div>` : ""}
+    </fieldset>`).join("")}
+    ${hiddenAdv ? `<p class="dim">${hiddenAdv} advanced setting${hiddenAdv > 1 ? "s" : ""} hidden · <a href="javascript:toggleAdvanced()">show</a></p>` : ""}`;
+  syncToolbar();
+}
+
+function syncToolbar() {
+  const n = SET.changedKeys().length;
+  if ($("#saveBtn")) { $("#saveBtn").disabled = !n; $("#saveL").textContent = n ? `Save ${n} Change${n > 1 ? "s" : ""}` : "No Changes"; $("#saveBtn").classList.toggle("on", !!n); }
+  if ($("#discardBtn")) $("#discardBtn").disabled = !n;
+  if ($("#testBtn")) $("#testBtn").hidden = !["connect", "general"].includes(SET.section);
+}
+function setVal(key, val, quiet) {
+  SET.values[key] = val; delete SET.errors[key];
+  if (quiet) {  // typing: don't re-render (keeps focus), just mark the row
+    const row = $("#row_" + key);
+    if (row) { row.classList.toggle("changed", JSON.stringify(val) !== JSON.stringify(SET.saved[key])); row.classList.remove("bad"); row.querySelector(".ferr")?.remove(); }
+    syncToolbar();
+  } else renderSettingsForm();
+}
+function tagKey(e, key) {
+  const v = e.target.value.trim();
+  if ((e.key === "Enter" || e.key === ",") && v) { e.preventDefault(); addTag(key, v); setTimeout(() => $(`#row_${key} .tags input`)?.focus()); }
+  if (e.key === "Backspace" && !e.target.value && SET.values[key].length) rmTag(key, SET.values[key].length - 1);
+}
+function mapSet(key, i, side, val) { const a = structuredClone(SET.values[key]); a[i][side] = val; setVal(key, a, true); }
+function mapDel(key, i) { const a = structuredClone(SET.values[key]); a.splice(i, 1); setVal(key, a); }
+function addTag(key, v) { if (!SET.values[key].includes(v)) setVal(key, [...SET.values[key], v]); }
+function rmTag(key, i) { const a = [...SET.values[key]]; a.splice(i, 1); setVal(key, a); }
+function toggleAdvanced() { SET.advanced = !SET.advanced; localStorage.kadv = SET.advanced ? "1" : "0"; viewSettings(SET.section); }
+function resetSection() {
+  const keys = SET.schema.filter(s => s.section === SET.section && s.type !== "password").map(s => s.key);
+  if (!confirm(`Reset all ${SECTIONS[SET.section].title} settings to their defaults? You can still Discard before saving.`)) return;
+  keys.forEach(k => SET.values[k] = structuredClone(SET.defaults[k])); renderSettingsForm();
+}
+async function saveSettings() {
+  const body = Object.fromEntries(SET.changedKeys().map(k => [k, SET.values[k]]));
+  $("#saveBtn").disabled = true; $("#saveL").textContent = "Saving…";
+  try {
+    const r = await api("api/settings", {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    SET.values = r.values; SET.saved = structuredClone(r.values); SET.defaults = r.defaults; SET.errors = {};
+    toast(`Saved ${r.saved.length} setting${r.saved.length === 1 ? "" : "s"}`);
+    if ("profile_id" in body) SET.options = await api("api/settings/options").catch(() => SET.options);
+    if (["profile_id", "target_quality", "root_folder", "radarr_url", "radarr_key"].some(k => k in body)) { S.movies = []; await refreshState(); }
+  } catch (e) {
+    SET.errors = e.fields || {};
+    // a field with an error may be on another section: say where
+    const elsewhere = Object.keys(SET.errors).filter(k => SET.schema.find(s => s.key === k)?.section !== SET.section);
+    flash(e.message + (elsewhere.length ? ` (also on: ${[...new Set(elsewhere.map(k => SECTIONS[SET.schema.find(s => s.key === k).section].title))].join(", ")})` : ""));
+  }
+  renderSettingsForm();
+}
+async function importSettings(file) {
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    const r = await api("api/settings/import", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(data)});
+    await loadSettings(true); renderSettingsForm(); toast(`Imported ${r.saved.length} settings`);
+  } catch (e) { flash("Import failed: " + e.message); }
+}
+function testFor() { SET.section === "connect" ? ["ntfy", "discord", "webhook"].filter(p => SET.values[p + "_enabled"]).forEach(p => testProvider(p)) : testRadarr(); }
+async function testRadarr() {
+  const out = $("#res_radarr"); if (out) { out.textContent = "Testing…"; out.style.color = ""; }
+  const r = await api("api/settings/test/radarr", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({radarr_url: SET.values.radarr_url, radarr_key: SET.values.radarr_key})});
+  if (out) { out.textContent = r.msg; out.style.color = r.ok ? "var(--ok)" : "var(--missing)"; } else toast(r.msg, !r.ok);
+  return r;
+}
+async function testProvider(p) {
+  const out = $("#res_" + p); if (out) { out.textContent = "Sending…"; out.style.color = ""; }
+  const body = Object.fromEntries(Object.entries(SET.values).filter(([k]) => k.startsWith(p + "_") || k === "public_url"));
+  const r = await api(`api/settings/test/${p}`, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (out) { out.textContent = r.msg; out.style.color = r.ok ? "var(--ok)" : "var(--missing)"; } else toast(`${p}: ${r.msg}`, !r.ok);
+}
+function toast(msg, bad) {
+  const t = document.createElement("div"); t.className = "toast" + (bad ? " bad" : ""); t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.classList.add("show")); setTimeout(() => { t.classList.remove("show"); setTimeout(() => t.remove(), 300); }, 3500);
+}
+
+
+/* ---------- first-run setup ---------- */
+let wizStep = 1;
+async function viewSetup() {
+  document.querySelectorAll("nav a").forEach(a => a.classList.remove("active"));
+  await loadSettings(true).catch(() => {});
+  const v = SET.values || {};
+  const steps = ["Connect Radarr", "Pick the upgrade"];
+  const head = `<div class="wizsteps">${steps.map((t, i) => `<span class="${i + 1 === wizStep ? "on" : i + 1 < wizStep ? "done" : ""}">${i + 1}. ${t}</span>`).join("")}</div>`;
+  if (wizStep === 1) {
+    $("#view").innerHTML = `<div class="content form wiz"><img src="static/logo.svg" class="wizlogo" alt=""><h1 class="pt">Welcome to Kaiju</h1>
+      <p class="dim">One-click quality upgrades for Radarr. First, tell Kaiju where Radarr is.</p>${head}
+      <fieldset><legend>Radarr</legend>
+        <div class="frow"><label class="flabel">URL</label><div class="fctl"><input class="in" id="w_url" value="${esc(v.radarr_url)}" placeholder="http://radarr:7878"><div class="fhelp">Same address you open Radarr at (from Kaiju's point of view).</div></div></div>
+        <div class="frow"><label class="flabel">API Key</label><div class="fctl"><input class="in" id="w_key" type="password" value="${esc(v.radarr_key)}" placeholder="Radarr → Settings → General → API Key"></div></div>
+        <div class="frow"><div class="flabel"></div><div class="fctl"><button class="btn" onclick="wizConnect(this)">Test & Continue</button> <span id="w_res" class="dim"></span></div></div>
+      </fieldset>
+      <p class="dim" style="font-size:12.5px;max-width:640px">Kaiju manages media you are legally entitled to. It doesn't download anything itself, it only directs your Radarr, and you're responsible for following the law and your providers' terms.</p></div>`;
+    return;
+  }
+  const o = await api("api/settings/options");
+  const sel = (id, opts, cur) => `<select class="in" id="${id}">${(opts || []).map(x => `<option value="${esc(x.value)}" ${String(x.value) === String(cur ?? "") ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>`;
+  $("#view").innerHTML = `<div class="content form wiz"><img src="static/logo.svg" class="wizlogo" alt=""><h1 class="pt">What should an upgrade do?</h1>
+    <p class="dim">You can change all of this later under Settings.</p>${head}
+    ${o.error ? `<div class="err" style="display:block">${esc(o.error)}</div>` : ""}
+    <fieldset><legend>Upgrade</legend>
+      <div class="frow"><label class="flabel">Quality Profile</label><div class="fctl">${sel("w_prof", [{value:"", label:"Pick a profile…"}, ...(o.profiles || [])], v.profile_id)}
+        <div class="fhelp">The Radarr profile a movie switches to, e.g. a 4K or Remux profile you made for upgrades.</div></div></div>
+      <div class="frow"><label class="flabel">Root Folder</label><div class="fctl">${sel("w_root", o.rootfolders, v.root_folder)}
+        <div class="fhelp">Move upgraded movies to another library, or keep them where they are.</div></div></div>
+      <div class="frow"><div class="flabel"></div><div class="fctl"><button class="btn sec" onclick="wizStep=1;viewSetup()">Back</button>
+        <button class="btn" onclick="wizFinish(this)">Finish</button> <span id="w_res" class="dim"></span></div></div>
+    </fieldset></div>`;
+}
+async function wizConnect(btn) {
+  const url = $("#w_url").value.trim(), key = $("#w_key").value.trim();
+  $("#w_res").textContent = "Testing…"; $("#w_res").style.color = "";
+  const t = await api("api/settings/test/radarr", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({radarr_url:url, radarr_key:key})});
+  if (!t.ok) { $("#w_res").textContent = t.msg; $("#w_res").style.color = "var(--missing)"; return; }
+  try { await api("api/settings", {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({radarr_url:url, radarr_key:key})}); }
+  catch (e) { $("#w_res").textContent = e.fields ? Object.values(e.fields).join("; ") : e.message; $("#w_res").style.color = "var(--missing)"; return; }
+  wizStep = 2; viewSetup();
+}
+async function wizFinish(btn) {
+  const prof = $("#w_prof").value;
+  if (!prof) { $("#w_res").textContent = "Pick a profile"; $("#w_res").style.color = "var(--missing)"; return; }
+  try { await api("api/settings", {method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({profile_id:Number(prof), root_folder:$("#w_root").value})}); }
+  catch (e) { $("#w_res").textContent = e.message; $("#w_res").style.color = "var(--missing)"; return; }
+  await refreshState(); SET.values = null; S.movies = [];
+  toast("Kaiju is ready. Pick a movie and hit Upgrade.");
+  location.hash = "#/movies"; route();
+}
+async function refreshState() {
+  try { Object.assign(APP, await api("api/state")); } catch {}
+  document.body.classList.toggle("unconfigured", !APP.configured);
+}
+
+/* ---------- System ---------- */
+function viewSystem(sub) { (sub === "events" ? viewEvents : viewStatus)(); }
+function dur(s) { s = Math.floor(s); const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`; }
+function kaijuHealth(st) {
+  const out = [];
+  if (!st.configured) out.push({type:"error", msg:"Kaiju isn't set up yet: open Settings → General and Upgrading."});
+  if (st.radarr.error) out.push({type:"error", msg:`Can't reach Radarr: ${st.radarr.error}`});
+  if (st.configured && st.last_loop && Date.now()/1000 - st.last_loop > st.poll_seconds * 3 + 60) out.push({type:"error", msg:`Monitor loop hasn't run for ${dur(Date.now()/1000 - st.last_loop)}`});
+  if (st.last_error && Date.now()/1000 - st.last_error.t < 3600) out.push({type:"warning", msg:`Recent error: ${st.last_error.msg}`});
+  if (!st.mapped) out.push({type:"warning", msg:`Kaiju can't see ${st.root_folder}, so it can't pre-create movie folders before a move. Mount it or add a Folder Mapping (Settings → General) if Radarr refuses moves.`});
+  const t = (st.disks || []).find(d => d.target);
+  if (t && t.total && t.free / t.total < 0.1) out.push({type:"warning", msg:`Less than 10% free on ${t.path}`});
+  return out;
+}
+async function viewStatus() {
+  $("#view").innerHTML = `<div class="toolbar"><button class="tb" onclick="viewStatus()"><span class="i">${I.refresh}</span>Refresh</button></div>
+    <div class="content form" id="sys"><div class="empty">Loading…</div></div>`;
+  const st = await api("api/system/status");
+  const kh = kaijuHealth(st), rh = st.radarr.health || [];
+  $("#sysbadge").hidden = !kh.some(h => h.type === "error");
+  const hrow = (h, src) => `<tr><td style="width:30px;color:${h.type === "error" ? "var(--missing)" : "var(--warn)"}">${I.warn}</td><td class="dim" style="width:80px">${src}</td><td>${esc(h.msg)}</td></tr>`;
+  const counts = Object.entries(st.jobs).map(([k, n]) => `<span class="lbl" style="background:#ffffff0d"><b>${esc(STATE[k]?.txt || k)}</b>${n}</span>`).join(" ");
+  const pct = d => d.total ? 100 - d.free / d.total * 100 : 0;
+  $("#sys").innerHTML = `
+    <fieldset><legend>Health</legend>
+      ${kh.length || rh.length ? `<table>${kh.map(h => hrow(h, "Kaiju")).join("")}${rh.map(h => hrow(h, "Radarr")).join("")}</table>`
+        : `<div style="color:var(--ok)">${I.check} No issues with Kaiju or Radarr</div>`}</fieldset>
+    <fieldset><legend>Disk Space (from Radarr)</legend>
+      ${(st.disks || []).length ? `<table><tr><th>Root Folder</th><th>Free</th><th>Total</th><th style="width:40%"></th></tr>
+        ${st.disks.map(d => `<tr><td>${esc(d.path)}${d.target ? ` <span class="q k4">upgrade target</span>` : ""}</td><td>${(d.free/1e12).toFixed(1)} TB</td><td>${(d.total/1e12).toFixed(1)} TB</td>
+        <td><div class="prog"><i style="width:${pct(d).toFixed(1)}%;background:${pct(d) > 90 ? "var(--missing)" : "var(--accent)"}"></i><span>${pct(d).toFixed(0)}% used</span></div></td></tr>`).join("")}</table>`
+        : `<div class="dim">No root folders (or Radarr unreachable)</div>`}
+    </fieldset>
+    <fieldset><legend>Upgrades</legend>${counts || `<span class="dim">None yet</span>`}</fieldset>
+    <fieldset><legend>About</legend><dl class="about">
+      <dt>Version</dt><dd>Kaiju ${esc(st.version)}</dd>
+      <dt>Radarr</dt><dd>${esc(st.radarr.url || "not set")} ${st.radarr.version ? `· v${esc(st.radarr.version)}` : `<span style="color:var(--missing)">unreachable</span>`}</dd>
+      <dt>Uptime</dt><dd>${dur(Date.now()/1000 - st.started)}</dd>
+      <dt>Last check</dt><dd>${st.last_loop ? `${ago(st.last_loop)} · took ${st.loop_ms} ms · every ${st.poll_seconds}s` : "not yet"}</dd>
+      <dt>Authentication</dt><dd>${st.auth === "basic" ? "Basic" : "None"}</dd>
+      <dt>URL base</dt><dd>${esc(st.url_base)}</dd>
+      <dt>Host</dt><dd>${esc(st.host)}</dd><dt>Python</dt><dd>${esc(st.python)}</dd><dt>Database</dt><dd>${esc(st.db)}</dd></dl></fieldset>`;
+}
+let evFilter = "all";
+async function viewEvents() {
+  $("#view").innerHTML = `<div class="toolbar"><button class="tb" onclick="viewEvents()"><span class="i">${I.refresh}</span>Refresh</button>
+    <div class="tbsep"></div>
+    ${["all", "info", "warn", "error"].map(f => `<button class="tb ${evFilter === f ? "on" : ""}" onclick="evFilter='${f}';viewEvents()"><span class="i">${f === "all" ? I.filter : f === "info" ? I.dot : I.warn}</span>${f[0].toUpperCase() + f.slice(1)}</button>`).join("")}
+    </div><div class="content" id="evs"><div class="empty">Loading…</div></div>`;
+  const ev = (await api("api/system/events")).filter(e => evFilter === "all" || e.level === evFilter);
+  const col = {info:"var(--queued)", warn:"var(--warn)", error:"var(--missing)"};
+  $("#evs").innerHTML = ev.length ? `<table><tr><th></th><th>Time</th><th>Movie</th><th>Message</th></tr>
+    ${ev.map(e => `<tr><td style="color:${col[e.level]}">${e.level === "info" ? I.dot : I.warn}</td>
+      <td style="white-space:nowrap">${new Date(e.t*1000).toLocaleString([], {dateStyle:"short", timeStyle:"medium"})}</td>
+      <td class="title">${esc(e.movie || "")}</td><td style="word-break:break-word">${esc(e.msg)}</td></tr>`).join("")}</table>
+    <p class="dim">Events since Kaiju last started (kept in memory, newest 500). Per-movie history is permanent: see Activity → History.</p>`
+    : `<div class="empty">No ${evFilter === "all" ? "" : evFilter + " "}events since Kaiju started.</div>`;
+}
+
+/* ---------- global search (header) ---------- */
+let gsT, gsSel = 0, gsHits = [];
+$("#gs").addEventListener("input", e => { clearTimeout(gsT); gsT = setTimeout(() => gsearch(e.target.value), 150); });
+$("#gs").addEventListener("keydown", e => {
+  if (e.key === "ArrowDown") { gsSel = Math.min(gsSel + 1, gsHits.length - 1); drawDrop(); e.preventDefault(); }
+  if (e.key === "ArrowUp") { gsSel = Math.max(gsSel - 1, 0); drawDrop(); e.preventDefault(); }
+  if (e.key === "Enter" && gsHits[gsSel]) pickHit(gsHits[gsSel].id);
+  if (e.key === "Escape") { $("#gsdrop").style.display = "none"; e.target.blur(); }
+});
+document.addEventListener("click", e => { if (!e.target.closest(".gsearch")) $("#gsdrop").style.display = "none"; });
+async function gsearch(q) {
+  if (!q.trim()) { $("#gsdrop").style.display = "none"; return; }
+  if (!S.movies.length) await loadMovies();
+  const w = q.toLowerCase().split(/\s+/).filter(Boolean);
+  gsHits = S.movies.filter(m => w.every(x => `${m.title} ${m.year}`.toLowerCase().includes(x))).slice(0, 12); gsSel = 0; drawDrop();
+}
+function drawDrop() {
+  const d = $("#gsdrop");
+  d.innerHTML = gsHits.length ? gsHits.map((m, i) => { const st = statusOf(m); return `<div class="${i === gsSel ? "sel" : ""}" onclick="pickHit(${m.id})">
+    <img src="${esc(m.poster)}" alt=""><div style="flex:1"><div style="color:var(--text-strong)">${esc(m.title)} <span style="color:var(--dim)">${m.year ?? ""}</span></div>
+    <span class="q ${st.cls}">${esc(st.label)}</span></div></div>`; }).join("") : `<div style="color:var(--dim)">No match in Radarr</div>`;
+  d.style.display = "block";
+}
+function pickHit(id) { $("#gsdrop").style.display = "none"; $("#gs").value = ""; openMovie(id); }
+
+/* ---------- boot + live refresh ---------- */
+document.querySelectorAll("[data-i]").forEach(e => e.innerHTML = I[e.dataset.i]);
+loadSettings().catch(() => {});
+api("api/system/status").then(st => { $("#sysbadge").hidden = !kaijuHealth(st).some(h => h.type === "error"); }).catch(() => {});
+api("api/space").then(s => { if (s && s.free != null) $("#space").textContent = `${s.name} · ${(s.free/1e12).toFixed(1)} TB free`; }).catch(() => {});
+refreshState().then(() => { route(); if (APP.configured) loadJobs().catch(() => {}); });
+let lastSig = "";
+setInterval(async () => {
+  try { await loadJobs(); } catch { return; }
+  const sig = S.jobs.map(j => `${j.movie_id}:${j.state}:${(j.progress*100).toFixed(0)}`).join(",");
+  if (sig === lastSig) return; lastSig = sig;
+  const r = (location.hash.replace(/^#\//, "") || "movies");
+  if (r === "queue") renderQueue();
+  if (r.startsWith("movies")) { if (S.jobs.some(j => j.state === "done" && !S.movies.find(m => m.id === j.movie_id)?.is_target)) await loadMovies(); renderGrid(); }
+}, 5000);
+</script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+# Example: Kaiju next to Radarr. Open http://<host>:7887 and follow the setup wizard.
+services:
+  kaiju:
+    build: .                       # or a published image once there is one
+    container_name: kaiju
+    user: "1000:1000"              # match the owner of your media folders if you use "Move to root folder"
+    environment:
+      - TZ=Etc/UTC
+      # Optional first-run values (everything is editable in the UI afterwards):
+      # - RADARR_URL=http://radarr:7878
+      # - RADARR_API_KEY=your-radarr-api-key
+      # - KAIJU_URL_BASE=/kaiju    # if you serve Kaiju under a sub-path
+    volumes:
+      - ./config:/config           # settings + upgrade history (sqlite)
+      # Optional: let Kaiju see your movie folders (same paths as Radarr, or add Folder Mappings in Settings)
+      # - /path/to/movies:/movies
+    ports:
+      - 7887:7887
+    restart: unless-stopped

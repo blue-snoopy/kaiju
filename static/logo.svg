@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7be3a4"/><stop offset="1" stop-color="#2f9e5f"/></linearGradient></defs>
+  <circle cx="32" cy="32" r="30" fill="url(#g)"/>
+  <circle cx="32" cy="32" r="23" fill="#202020"/>
+  <!-- velociraptor, running right: stiff tail, S-neck, long narrow snout, raised sickle claw -->
+  <g fill="#5ad18a" transform="translate(-0.5 1.5)">
+    <!-- far leg (behind, slightly darker) -->
+    <path fill="#3fae6e" d="M28.5 36.5 L25.5 41.5 L23 46.5 L21.5 47.6 L26 47.8 L25.3 46.6 L27.6 42.4 L31 38.2 Z"/>
+    <!-- body, tail, neck, head -->
+    <path d="
+      M9.5 29.2
+      C15 29.6 21 30.6 26.5 31.2
+      C29.5 29.6 33 28.4 36.2 27.6
+      C37.6 25.4 38.6 22.8 40.4 20.8
+      C41.6 19.4 43.6 18.6 45.8 18.7
+      L52.4 19.9 C54 20.2 54.6 21 54.2 21.7
+      L47.6 22.2 L49.6 23.3 L45.4 23.6
+      C43.8 24.2 42.6 25.6 41.9 27.4
+      C41.2 29.3 40.4 31.2 38.8 32.9
+      C36.6 35.6 33.4 37.4 29.6 37.6
+      C26.4 36.4 23.6 34.8 20.4 33.6
+      C16.8 32 13 30.6 9.5 29.2 Z"/>
+    <!-- arm with claws -->
+    <path d="M39.4 31.4 L43.2 33.2 L45.6 35.6 L44.6 35.9 L43.6 35 L44.4 37.2 L43.4 37.3 L42.2 35 L38.4 33.6 Z"/>
+    <!-- near leg: thigh, shin, foot, toes -->
+    <path d="M27.4 33.6 C30.8 34.2 33 36.2 33 38.6 L30.2 43.4 L33.6 48.2 L37.6 48.6 L37.6 49.9 L30.6 49.9 L26.8 43.6 L28.6 39 C27 38.2 26.2 36 27.4 33.6 Z"/>
+    <!-- raised sickle claw -->
+    <path d="M30.2 47.8 C28.8 45.2 29.8 42.4 33.2 41.8 C31.4 43.6 31 45.6 31.8 48 Z"/>
+  </g>
+  <circle cx="45.9" cy="22.1" r="1.1" fill="#202020"/>
+</svg>
