@@ -23,7 +23,7 @@ It looks and feels like the *arr apps (dark theme, poster grid, Activity queue, 
 - **Fixes the DV false positive:** UHD Blu-ray remuxes always carry an HDR10 base layer, so a "DV (w/o HDR fallback)" rejection on a remux is wrong. Kaiju can ignore it, for remux targets only.
 - **Tells you when something needs a look** (stalled download, blocked import, nothing acceptable) via ntfy, Discord or a webhook.
 - **Interactive Search** for any upgrade, with Radarr's rejection reasons, and a "grab anyway" when you know better.
-- **Downgrades too:** swap a 90 GB remux for a 1080p encode to reclaim space, or for a version your devices play. Radarr never does this on its own; Kaiju grabs and imports the replacement, and the current file stays playable until then. Bulk downgrades show the space you'd reclaim, System shows the space freed so far, and Movies → Filter → **Downgrade candidates** suggests big files worth shrinking.
+- **Downgrades too:** swap a 90 GB remux for a 1080p encode to reclaim space, or for a version your devices play. Radarr usually won't do this on its own; Kaiju grabs and imports the replacement, and the current file stays playable until then. Bulk downgrades show the space you'd reclaim, System shows the space freed so far, and Movies → Filter → **Downgrade candidates** suggests big files worth shrinking.
 
 Every behaviour can be switched off. With "Grab When Radarr Doesn't" off, Kaiju only changes the profile, starts the search and watches.
 
@@ -109,11 +109,11 @@ The container user must be able to create folders there.
 
 ### Downgrades
 
-Radarr only ever replaces a file with a *better* one: switch a 4K movie to a 1080p profile and nothing happens, because the file on disk already beats the cutoff. So a downgrade works a little differently:
+Radarr only replaces a file with one it ranks *higher*. With most profiles, switching a 4K movie to a 1080p profile does nothing, because the 4K file already beats the cutoff. (If your profile lists 4K qualities *below* 1080p, as Recyclarr-made profiles can, Radarr does see the 1080p as an upgrade and may grab and import it by itself. Kaiju handles both cases.) So a downgrade works a little differently:
 
 1. Kaiju switches the movie to your **downgrade profile** (and root folder, if set).
 2. It searches right away and grabs the best release that fits the target, overriding only Radarr's "existing file is better" rejections. Your other rules (custom-format scores, seeders, extra rules) still apply.
-3. Radarr refuses to import it ("Not an upgrade for existing movie file"), so Kaiju runs the import itself. Radarr replaces the old file and sends it to its recycle bin, if you have one set.
+3. If Radarr refuses to import it ("Not an upgrade for existing movie file"), Kaiju runs the import itself. Radarr replaces the old file and sends it to its recycle bin, if you have one set.
 4. Done when the file on disk is the downgrade target; Kaiju records how much space it freed.
 
 Turn it on under **Settings → Downgrading** by picking a profile, e.g. your normal 1080p profile. Kaiju compares qualities using Radarr's own quality ranking, so profiles reordered by tools like Recyclarr work fine.

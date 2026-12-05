@@ -400,6 +400,7 @@ def local_path(radarr_path):
     return radarr_path if os.path.exists(radarr_path) else None
 
 
+IMPORT_PUSH_WAIT = 15 * 60  # after pushing an import, give Radarr this long before pushing again
 DOWN_OVERRIDES = [r"^Existing file", r"meets cutoff", r"does not allow upgrades", r"not an upgrade", r"Not a Custom Format upgrade",
                   r"in queue", r"already meets cutoff"]
 
@@ -446,7 +447,7 @@ def init_db():
             con.execute("DELETE FROM settings WHERE key=?", (old,))
         have = [r[1] for r in con.execute("PRAGMA table_info(jobs)")]
         for col, decl in (("fails", "TEXT DEFAULT '{}'"), ("direction", "TEXT DEFAULT 'up'"), ("size_before", "INTEGER"),
-                          ("size_after", "INTEGER"), ("quality_before", "TEXT")):
+                          ("size_after", "INTEGER"), ("quality_before", "TEXT"), ("import_pushed_at", "REAL")):
             if col not in have:
                 con.execute(f"ALTER TABLE jobs ADD COLUMN {col} {decl}")
 
@@ -660,14 +661,14 @@ async def start_job(mid, d="up"):
                        VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(movie_id) DO UPDATE SET
                        state=excluded.state, detail=excluded.detail, started=excluded.started,
                        updated=excluded.updated, last_progress_at=excluded.last_progress_at, direction=excluded.direction,
-                       size_before=excluded.size_before, quality_before=excluded.quality_before, size_after=NULL,
+                       size_before=excluded.size_before, quality_before=excluded.quality_before, size_after=NULL, import_pushed_at=NULL,
                        finished=NULL, notified=0, usenet_fails=0, fails='{}', last_pick_at=0, blocked_since=NULL, progress=0""",
                     (mid, m["title"], m.get("year"), poster(m), "searching", detail, now, now, now, d, size, fq))
     word = "Upgrade" if d == "up" else "Downgrade"
     job_log(mid, f"{word} started: {fq or 'no file'} → {target}{', moving to ' + root if moved else ''}")
     if d == "up" and c["search_on_upgrade"]:
         await command("MoviesSearch", movieIds=[mid])
-    if d == "down":  # Radarr never grabs a downgrade by itself (the file on disk already beats the cutoff): Kaiju picks now
+    if d == "down":  # Radarr usually won't grab a downgrade (the file on disk already beats the cutoff): Kaiju picks now
         asyncio.create_task(check_now(mid))
     await notify("start", f"Kaiju: {word.lower()[:-1]}ing {m['title']}", f"Looking for {target}.", "notify_start", movie=m["title"])
     return job_get(mid)
@@ -678,7 +679,7 @@ async def check_now(mid):
         j = job_get(mid)
         await check(j, await target_quality(j.get("direction") or "up"))
     except Exception as e:
-        event("error", f"Check failed: {str(e)[:200]}")
+        event("error", f"Check failed: {(str(e) or type(e).__name__)[:200]}")
 
 
 def pick_ok(rel, target, want=None, pats=None, d="up"):
@@ -728,7 +729,7 @@ async def grab(mid, rel, why):
             await rsend("DELETE", f"/queue/{item['id']}", removeFromClient="true",
                         blocklist="true", skipRedownload="true")
     await rsend("POST", "/release", {"guid": rel["guid"], "indexerId": rel["indexerId"]}, timeout=120)
-    job_set(mid, state="downloading", release=rel["title"], protocol=rel["protocol"],
+    job_set(mid, state="downloading", release=rel["title"], protocol=rel["protocol"], import_pushed_at=None,
             detail=f"Kaiju grabbed it ({why})", last_pick_at=time.time(), last_progress_at=time.time())
     job_log(mid, f"Grabbed {rel['protocol']}: {rel['title']} ({why})")
     j = job_get(mid)
@@ -749,6 +750,7 @@ async def try_manual_import(mid, item, target, d="up"):
            and not (dv_ok and "DV (w/o HDR fallback)" in r.get("reason", ""))]
     if bad:
         return "; ".join(bad)
+    job_set(mid, import_pushed_at=time.time())
     await command("ManualImport", importMode="auto", files=[{
         "path": f["path"], "movieId": mid, "quality": f["quality"], "languages": f.get("languages", []),
         "releaseGroup": f.get("releaseGroup", ""), "downloadId": item["downloadId"], "indexerFlags": 0}])
@@ -818,6 +820,10 @@ async def check(j, target):
         msgs = "; ".join(x for s in item.get("statusMessages", []) for x in s.get("messages", []))
         if st in ("importBlocked", "importPending") or item.get("trackedDownloadStatus") == "warning" and prog >= 0.999:
             since = j.get("blocked_since") or now
+            pushed = j.get("import_pushed_at")
+            if pushed and now - pushed < IMPORT_PUSH_WAIT:  # a big file (or a cross-disk recycle) takes minutes: don't push twice
+                job_set(mid, state="importing", detail="Kaiju pushed the import; Radarr is importing the file…", blocked_since=since, **upd)
+                return
             job_set(mid, state="importing", detail=f"Import waiting: {msgs or st}", blocked_since=since, **upd)
             if down or now - since > c["import_after_min"] * 60:  # a downgrade is always blocked ("not an upgrade"): push now
                 if c["auto_import"] or down:
@@ -896,8 +902,9 @@ async def monitor():
                     try:
                         await check(j, target)
                     except Exception as e:
-                        event("error", f"Check failed for {j['title']}: {str(e)[:200]}", j["title"])
-                        job_set(j["movie_id"], detail=f"Couldn't reach Radarr: {str(e)[:120]}")
+                        msg = str(e) or type(e).__name__  # e.g. httpx.ReadTimeout has no message
+                        event("error", f"Check failed for {j['title']}: {msg[:200]}", j["title"])
+                        job_set(j["movie_id"], detail=f"Couldn't reach Radarr: {msg[:120]}")
             STATE.update(last_loop=time.time(), loop_ms=int((time.time() - t0) * 1000))
         await asyncio.sleep(cfg()["poll_seconds"])
 

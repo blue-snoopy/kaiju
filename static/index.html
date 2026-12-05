@@ -525,7 +525,7 @@ async function viewHistory() {
 /* ---------- Settings (editable, *arr style) ---------- */
 const SECTIONS = {
   upgrading:   {title:"Upgrading",   desc:"What an upgrade does to the movie in Radarr."},
-  downgrading: {title:"Downgrading", desc:"What a downgrade does. Radarr never replaces a file with a worse one by itself, so Kaiju grabs and imports the replacement. The current file stays until then."},
+  downgrading: {title:"Downgrading", desc:"What a downgrade does. Radarr usually won't replace a file with a worse one by itself, so Kaiju grabs the replacement and pushes the import if needed. The current file stays until then."},
   babysitting: {title:"Babysitting", desc:"How Kaiju watches an upgrade and when it steps in for Radarr."},
   releases:    {title:"Releases",    desc:"Which releases Kaiju may grab when it picks one itself."},
   connect:     {title:"Connect",     desc:"Notifications. Radarr's own ntfy connection still announces imports."},
