@@ -34,7 +34,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 DATA = os.environ.get("KAIJU_DATA", "/config")
 DB = os.path.join(DATA, "kaiju.db")
 _base = os.environ.get("KAIJU_URL_BASE", "").strip("/")
@@ -64,6 +64,22 @@ SETTINGS = [
          help="On startup, track movies already on the upgrade profile that don't have the target quality yet."),
     dict(key="confirm_bulk_gb", section="upgrading", group="Behaviour", label="Estimated Size per Movie", type="int", default=60,
          min=1, max=300, unit="GB", advanced=True, help="Used for the size estimate when upgrading several movies at once."),
+
+    # Downgrading
+    dict(key="down_profile_id", section="downgrading", group="Target", label="Quality Profile", type="select", options="radarr:profiles_optional",
+         default=None, help="Radarr profile a movie is switched to when you downgrade it, e.g. a 1080p profile. \"Off\" hides Downgrade everywhere."),
+    dict(key="down_target_quality", section="downgrading", group="Target", label="Target Quality", type="select", options="radarr:down_qualities",
+         default="cutoff", help="A downgrade is done once the file on disk is this quality. Keep \"Profile cutoff\": with any other choice, Radarr may later upgrade the movie to the cutoff by itself."),
+    dict(key="down_root_folder", section="downgrading", group="Target", label="Root Folder", type="select", options="radarr:rootfolders",
+         default="", help="Optionally move downgraded movies to another root folder (e.g. back from a 4K library). \"Keep current folder\" leaves them where they are."),
+    dict(key="down_move_files", section="downgrading", group="Behaviour", label="Move Existing Files", type="bool", default=True,
+         help="When the root folder changes, move the current file right away. The current file always stays playable until its replacement is imported."),
+    dict(key="down_est_gb", section="downgrading", group="Behaviour", label="Estimated Size After", type="int", default=15,
+         min=1, max=300, unit="GB", advanced=True, help="Used to estimate the space a bulk downgrade frees."),
+    dict(key="suggest_min_gb", section="downgrading", group="Suggestions", label="Suggest Files Larger Than", type="int", default=40,
+         min=0, max=1000, unit="GB", help="Movies → Filter → Downgrade candidates lists files above the downgrade target and at least this big. 0 turns suggestions off."),
+    dict(key="suggest_added_years", section="downgrading", group="Suggestions", label="File Older Than", type="int", default=0,
+         min=0, max=50, unit="years", help="Only suggest files imported at least this long ago. 0 = any age. Radarr doesn't know what you've watched, so this is the closest hint it has."),
 
     # Babysitting
     dict(key="auto_grab", section="babysitting", group="Grabbing", label="Grab When Radarr Doesn't", type="bool", default=True,
@@ -220,6 +236,14 @@ def validate(key, val):
                 raise ValueError("both paths must be absolute (start with /)")
             out.append({"radarr": r, "local": l})
         val = out
+    elif key == "down_profile_id":
+        if val in ("", None, 0, "0"):
+            val = None
+        else:
+            try:
+                val = int(val)
+            except (TypeError, ValueError):
+                raise ValueError("pick a profile")
     elif key == "profile_id":
         try:
             val = int(val)
@@ -273,12 +297,18 @@ def save_settings(changes):
 
 
 # ---------------------------------------------------------------- derived values
-_profiles = {"at": 0, "list": []}
+_profiles = {"at": 0, "list": [], "weights": {}}
 
 
 async def profiles():
+    """Quality profiles plus Radarr's global quality ranking (qualitydefinition weight), cached 5 min."""
     if time.time() - _profiles["at"] > 300:
-        _profiles.update(at=time.time(), list=await rget("/qualityprofile"))
+        lst = await rget("/qualityprofile")
+        try:
+            weights = {q["quality"]["name"]: q.get("weight", 0) for q in await rget("/qualitydefinition")}
+        except Exception:
+            weights = _profiles["weights"]
+        _profiles.update(at=time.time(), list=lst, weights=weights)
     return _profiles["list"]
 
 
@@ -294,33 +324,72 @@ def profile_qualities(p):
     return out
 
 
-async def target_quality():
-    """Resolve 'cutoff' to the profile's Upgrade Until quality (or quality-group name)."""
+DIRS = {"up": ("profile_id", "target_quality", "root_folder", "move_files"),
+        "down": ("down_profile_id", "down_target_quality", "down_root_folder", "down_move_files")}
+
+
+def dset(d):
+    """Settings for a direction: profile id, target setting, root folder, move files."""
     c = cfg()
-    if c["target_quality"] != "cutoff":
-        return c["target_quality"]
-    for p in await profiles():
-        if p["id"] == c["profile_id"]:
-            for it in p.get("items", []):
-                if it.get("quality") and it["quality"]["id"] == p["cutoff"]:
-                    return it["quality"]["name"]
-                if not it.get("quality") and it.get("id") == p["cutoff"]:
-                    return it.get("name")
+    return [c[k] for k in DIRS[d]]
+
+
+def downgrades_on():
+    return bool(cfg()["down_profile_id"])
+
+
+def _profile(pid):
+    return next((p for p in _profiles["list"] if p["id"] == pid), None)
+
+
+def _cutoff_name(p):
+    for it in p.get("items", []):
+        if it.get("quality") and it["quality"]["id"] == p["cutoff"]:
+            return it["quality"]["name"]
+        if not it.get("quality") and it.get("id") == p["cutoff"]:
+            return it.get("name")
     return None
 
 
-def group_members(name):
+async def target_quality(d="up"):
+    """Resolve 'cutoff' to the profile's Upgrade Until quality (or quality-group name) for a direction."""
+    pid, tq, _, _ = dset(d)
+    if not pid:
+        return None
+    await profiles()
+    if tq != "cutoff":
+        return tq
+    p = _profile(pid)
+    return _cutoff_name(p) if p else None
+
+
+def group_members(name, d="up"):
     """A target may be a quality group: any member quality counts as reaching it."""
-    for p in _profiles["list"]:
-        if p["id"] == cfg()["profile_id"]:
-            for it in p.get("items", []):
-                if not it.get("quality") and it.get("name") == name:
-                    return {q["quality"]["name"] for q in it.get("items", []) if q.get("quality")}
+    p = _profile(dset(d)[0])
+    for it in (p or {}).get("items", []):
+        if not it.get("quality") and it.get("name") == name:
+            return {q["quality"]["name"] for q in it.get("items", []) if q.get("quality")}
     return {name}
 
 
-def reached(quality_name, target):
-    return bool(quality_name and target and quality_name in group_members(target))
+def reached(quality_name, target, d="up"):
+    return bool(quality_name and target and quality_name in group_members(target, d))
+
+
+def quality_rank(name, d="up"):
+    """Radarr's global ranking of a quality (or of a quality group: its best member); None if unknown.
+    Profile order can't be used: tools like Recyclarr reorder profile items."""
+    w = _profiles["weights"]
+    if name in w:
+        return w[name]
+    members = [m for m in group_members(name, d) if m in w]
+    return max(w[m] for m in members) if members else None
+
+
+def above(quality_name, target, d="down"):
+    """Is the file better than the target? (what makes a downgrade meaningful)"""
+    a, b = quality_rank(quality_name, d), quality_rank(target, d)
+    return a is not None and b is not None and a > b
 
 
 def local_path(radarr_path):
@@ -331,8 +400,14 @@ def local_path(radarr_path):
     return radarr_path if os.path.exists(radarr_path) else None
 
 
-def ok_rejections(target):
+DOWN_OVERRIDES = [r"^Existing file", r"meets cutoff", r"does not allow upgrades", r"not an upgrade", r"Not a Custom Format upgrade",
+                  r"in queue", r"already meets cutoff"]
+
+
+def ok_rejections(target, d="up"):
     c, pats = cfg(), []
+    if d == "down":  # Radarr rejects anything worse than the file on disk; that's the point of a downgrade
+        pats += DOWN_OVERRIDES
     if c["override_cutoff"]:
         pats += [r"already meets cutoff", r"Existing file on disk", r"in queue"]
     if c["override_dv"] and target and "remux" in target.lower():
@@ -369,8 +444,11 @@ def init_db():
         for old, new in (("torrent_fallback", "failover"), ("usenet_fails_before_switch", "swap_after")):  # v1.1 names
             con.execute("UPDATE OR IGNORE settings SET key=? WHERE key=?", (new, old))
             con.execute("DELETE FROM settings WHERE key=?", (old,))
-        if "fails" not in [r[1] for r in con.execute("PRAGMA table_info(jobs)")]:
-            con.execute("ALTER TABLE jobs ADD COLUMN fails TEXT DEFAULT '{}'")
+        have = [r[1] for r in con.execute("PRAGMA table_info(jobs)")]
+        for col, decl in (("fails", "TEXT DEFAULT '{}'"), ("direction", "TEXT DEFAULT 'up'"), ("size_before", "INTEGER"),
+                          ("size_after", "INTEGER"), ("quality_before", "TEXT")):
+            if col not in have:
+                con.execute(f"ALTER TABLE jobs ADD COLUMN {col} {decl}")
 
 
 def job_get(mid):
@@ -462,25 +540,42 @@ def poster(m):
 
 def jobs_map():
     with db() as con:
-        return {r["movie_id"]: dict(r) for r in con.execute("SELECT movie_id,state,progress FROM jobs")}
+        return {r["movie_id"]: dict(r) for r in con.execute("SELECT movie_id,state,progress,direction FROM jobs")}
 
 
-def summary(m, target, jm=None):
+def summary(m, targets, jm=None):
     c = cfg()
     f = m.get("movieFile") or {}
     j = (jm if jm is not None else jobs_map()).get(m["id"]) or {}
-    root = c["root_folder"]
+    root, down_root = c["root_folder"], c["down_root_folder"]
+    fq, size = file_quality(m), f.get("size", 0)
+    up_t, down_t = targets.get("up"), targets.get("down")
+    down_above = bool(down_t and fq and above(fq, down_t))
+    candidate = False
+    if down_above and c["suggest_min_gb"] and size >= c["suggest_min_gb"] * 1e9:
+        yrs = c["suggest_added_years"]
+        imported = f.get("dateAdded") or m.get("added")
+        candidate = not yrs or bool(imported and time.time() - _ts(imported) >= yrs * 365.25 * 86400)
     return {
         "id": m["id"], "title": m["title"], "year": m.get("year"), "poster": poster(m),
-        "quality": file_quality(m), "size": f.get("size", 0), "path": m.get("path"),
+        "quality": fq, "size": size, "path": m.get("path"),
         "in_target_root": (not root) or (m.get("path") or "").startswith(root + "/"),
-        "profile": m.get("qualityProfileId"), "is_target": reached(file_quality(m), target),
-        "job": j.get("state"), "job_progress": j.get("progress", 0),
+        "in_down_root": (not down_root) or (m.get("path") or "").startswith(down_root + "/"),
+        "profile": m.get("qualityProfileId"), "is_target": reached(fq, up_t),
+        "is_down_target": bool(down_t) and reached(fq, down_t, "down"), "down_above": down_above, "down_candidate": bool(candidate),
+        "job": j.get("state"), "job_progress": j.get("progress", 0), "job_direction": j.get("direction"),
         "added": m.get("added"), "studio": m.get("studio"), "runtime": m.get("runtime"),
         "overview": m.get("overview", ""), "genres": m.get("genres", []),
         "rating": ((m.get("ratings") or {}).get("imdb") or {}).get("value"),
         "fanart": next((i.get("remoteUrl") for i in m.get("images", []) if i.get("coverType") == "fanart"), ""),
     }
+
+
+async def all_targets():
+    out = {"up": await target_quality("up")}
+    if downgrades_on():
+        out["down"] = await target_quality("down")
+    return out
 
 
 # ---------------------------------------------------------------- notifications
@@ -522,16 +617,26 @@ async def notify(event_name, title, msg, trigger, movie=None, tags="t-rex", only
 
 
 # ---------------------------------------------------------------- upgrade
-async def start_upgrade(mid):
+async def start_job(mid, d="up"):
     if not configured():
         raise HTTPException(409, "Finish setup first (Radarr connection and upgrade profile).")
+    if d == "down" and not downgrades_on():
+        raise HTTPException(409, "Downgrades are off. Pick a profile under Settings → Downgrading.")
     c = cfg()
-    target = await target_quality()
+    pid, _, root, move = dset(d)
+    target = await target_quality(d)
+    if not target:
+        raise HTTPException(409, "Couldn't work out the target quality from the Radarr profile.")
     m = await rget(f"/movie/{mid}")
-    if reached(file_quality(m), target):
+    fq, size = file_quality(m), (m.get("movieFile") or {}).get("size")
+    if reached(fq, target, d):
         raise HTTPException(409, f"{m['title']} is already {target}.")
+    if d == "down":
+        if not fq:
+            raise HTTPException(409, f"{m['title']} has no file to downgrade.")
+        if not above(fq, target):
+            raise HTTPException(409, f"{m['title']} ({fq}) isn't above {target}, so there's nothing to downgrade.")
     moved = False
-    root = c["root_folder"]
     if root:
         folder = os.path.basename((m.get("path") or "").rstrip("/")) or f"{m['title']} ({m.get('year')})"
         new_path = f"{root}/{folder}"
@@ -544,29 +649,42 @@ async def start_upgrade(mid):
                     event("warn", f"Couldn't create {local}/{folder}: {e} (Radarr will try)")
             m["path"] = new_path
             moved = True
-    m["qualityProfileId"] = c["profile_id"]
+    m["qualityProfileId"] = pid
     if c["monitor_movie"]:
         m["monitored"] = True
-    await rsend("PUT", f"/movie/{mid}", m, moveFiles="true" if moved and c["move_files"] else "false")
+    await rsend("PUT", f"/movie/{mid}", m, moveFiles="true" if moved and move else "false")
     now = time.time()
+    detail = "Searching indexers…" if d == "up" else f"Kaiju is looking for a {target} release…"
     with db() as con:
-        con.execute("""INSERT INTO jobs(movie_id,title,year,poster,state,detail,started,updated,last_progress_at)
-                       VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(movie_id) DO UPDATE SET
+        con.execute("""INSERT INTO jobs(movie_id,title,year,poster,state,detail,started,updated,last_progress_at,direction,size_before,quality_before)
+                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(movie_id) DO UPDATE SET
                        state=excluded.state, detail=excluded.detail, started=excluded.started,
-                       updated=excluded.updated, last_progress_at=excluded.last_progress_at,
+                       updated=excluded.updated, last_progress_at=excluded.last_progress_at, direction=excluded.direction,
+                       size_before=excluded.size_before, quality_before=excluded.quality_before, size_after=NULL,
                        finished=NULL, notified=0, usenet_fails=0, fails='{}', last_pick_at=0, blocked_since=NULL, progress=0""",
-                    (mid, m["title"], m.get("year"), poster(m), "searching", "Searching indexers…", now, now, now))
-    job_log(mid, f"Upgrade started: target {target}{', moving to ' + root if moved else ''}")
-    if c["search_on_upgrade"]:
+                    (mid, m["title"], m.get("year"), poster(m), "searching", detail, now, now, now, d, size, fq))
+    word = "Upgrade" if d == "up" else "Downgrade"
+    job_log(mid, f"{word} started: {fq or 'no file'} → {target}{', moving to ' + root if moved else ''}")
+    if d == "up" and c["search_on_upgrade"]:
         await command("MoviesSearch", movieIds=[mid])
-    await notify("start", f"Kaiju: upgrading {m['title']}", f"Looking for {target}.", "notify_start", movie=m["title"])
+    if d == "down":  # Radarr never grabs a downgrade by itself (the file on disk already beats the cutoff): Kaiju picks now
+        asyncio.create_task(check_now(mid))
+    await notify("start", f"Kaiju: {word.lower()[:-1]}ing {m['title']}", f"Looking for {target}.", "notify_start", movie=m["title"])
     return job_get(mid)
 
 
-def pick_ok(rel, target, want=None, pats=None):
+async def check_now(mid):
+    try:
+        j = job_get(mid)
+        await check(j, await target_quality(j.get("direction") or "up"))
+    except Exception as e:
+        event("error", f"Check failed: {str(e)[:200]}")
+
+
+def pick_ok(rel, target, want=None, pats=None, d="up"):
     c = cfg()
-    pats = pats if pats is not None else ok_rejections(target)
-    if not reached(rel["quality"]["quality"]["name"], target):
+    pats = pats if pats is not None else ok_rejections(target, d)
+    if not reached(rel["quality"]["quality"]["name"], target, d):
         return False
     if not all(any(p.search(j) for p in pats) for j in rel.get("rejections", [])):
         return False
@@ -592,14 +710,14 @@ def rank(rel):
             rel.get("seeders") or 0 if rel["protocol"] == "torrent" else 50, rel["size"])
 
 
-async def candidate_releases(mid, target, want=None):
+async def candidate_releases(mid, target, want=None, d="up"):
     """Acceptable releases, best first. want = protocol to prefer (failover); falls back to any protocol."""
     await radarr_meta()
     rels = await rget("/release", timeout=240, movieId=mid)
-    pats = ok_rejections(target)
-    good = sorted((r for r in rels if pick_ok(r, target, want, pats)), key=rank, reverse=True)
+    pats = ok_rejections(target, d)
+    good = sorted((r for r in rels if pick_ok(r, target, want, pats, d)), key=rank, reverse=True)
     if want and not good:
-        good = sorted((r for r in rels if pick_ok(r, target, None, pats)), key=rank, reverse=True)
+        good = sorted((r for r in rels if pick_ok(r, target, None, pats, d)), key=rank, reverse=True)
     return rels, good
 
 
@@ -618,13 +736,13 @@ async def grab(mid, rel, why):
                  movie=j and j["title"])
 
 
-async def try_manual_import(mid, item, target):
+async def try_manual_import(mid, item, target, d="up"):
     files = await rget("/manualimport", downloadId=item["downloadId"], movieId=mid, filterExistingFiles="false")
     files = [f for f in files if f.get("path", "").lower().endswith((".mkv", ".mp4", ".m2ts", ".avi"))]
     if not files:
         return "no video file found in the download"
     f = max(files, key=lambda x: x.get("size", 0))
-    pats = ok_rejections(target)
+    pats = ok_rejections(target, d)
     dv_ok = cfg()["override_dv"] and target and "remux" in target.lower()
     bad = [r.get("reason", str(r)) for r in f.get("rejections", [])
            if not any(p.search(r.get("reason", "")) for p in pats)
@@ -649,14 +767,19 @@ async def attention(j, msg):
 async def check(j, target):
     c = cfg()
     mid, now = j["movie_id"], time.time()
+    d = j.get("direction") or "up"
+    down = d == "down"
     m = await rget(f"/movie/{mid}")
-    if reached(file_quality(m), target):
-        job_set(mid, state="done", detail=f"{file_quality(m)} imported", progress=1, finished=now)
-        job_log(mid, f"Done: {file_quality(m)} imported")
-        await notify("done", f"Kaiju: {j['title']} upgraded", f"{file_quality(m)} imported.", "notify_done",
+    if reached(file_quality(m), target, d):
+        size = (m.get("movieFile") or {}).get("size") or 0
+        freed = (j.get("size_before") or 0) - size if down and j.get("size_before") else None
+        extra = f", freed {freed / 1e9:.1f} GB" if freed and freed > 0 else ""
+        job_set(mid, state="done", detail=f"{file_quality(m)} imported{extra}", progress=1, finished=now, size_after=size)
+        job_log(mid, f"Done: {file_quality(m)} imported{extra}")
+        await notify("done", f"Kaiju: {j['title']} {'downgraded' if down else 'upgraded'}", f"{file_quality(m)} imported{extra}.", "notify_done",
                      movie=j["title"], tags="white_check_mark,t-rex")
         return
-    if m.get("qualityProfileId") != c["profile_id"]:
+    if m.get("qualityProfileId") != dset(d)[0]:
         job_set(mid, state="cancelled", detail="Profile changed outside Kaiju", finished=now)
         job_log(mid, "Stopped: profile changed outside Kaiju")
         return
@@ -696,9 +819,9 @@ async def check(j, target):
         if st in ("importBlocked", "importPending") or item.get("trackedDownloadStatus") == "warning" and prog >= 0.999:
             since = j.get("blocked_since") or now
             job_set(mid, state="importing", detail=f"Import waiting: {msgs or st}", blocked_since=since, **upd)
-            if now - since > c["import_after_min"] * 60:
-                if c["auto_import"]:
-                    err = await try_manual_import(mid, item, target)
+            if down or now - since > c["import_after_min"] * 60:  # a downgrade is always blocked ("not an upgrade"): push now
+                if c["auto_import"] or down:
+                    err = await try_manual_import(mid, item, target, d)
                     if err:
                         await attention(j, f"Import blocked: {err}")
                 else:
@@ -715,10 +838,10 @@ async def check(j, target):
                 await attention(j, f"Finished downloading but stuck in post-processing for {c['stall_after_min']} min")
             return
         n_fail = fails.get(item["protocol"], 0)
-        if (want and item["protocol"] != want and n_fail >= c["swap_after"] and c["auto_grab"]
+        if (want and item["protocol"] != want and n_fail >= c["swap_after"] and (c["auto_grab"] or down)
                 and now - (j["last_pick_at"] or 0) > retry_s):
             job_set(mid, **upd)
-            rels, good = await candidate_releases(mid, target, want)
+            rels, good = await candidate_releases(mid, target, want, d)
             if good and good[0]["protocol"] == want:
                 await grab(mid, good[0], f"{item['protocol']} failed {n_fail}×, switching to {want}")
                 return
@@ -730,20 +853,22 @@ async def check(j, target):
         return
 
     since = max(j["started"], j["last_pick_at"] or 0)
-    if not c["auto_grab"]:
-        job_set(mid, state="searching", detail="Waiting for Radarr to grab a release")
-        return
-    if now - since < c["grab_after_min"] * 60:
-        job_set(mid, state="searching", detail="Waiting for Radarr to grab a release…")
-        return
+    if not down:  # downgrades: Radarr won't grab, so Kaiju always picks, straight away
+        if not c["auto_grab"]:
+            job_set(mid, state="searching", detail="Waiting for Radarr to grab a release")
+            return
+        if now - since < c["grab_after_min"] * 60:
+            job_set(mid, state="searching", detail="Waiting for Radarr to grab a release…")
+            return
     if j["last_pick_at"] and now - j["last_pick_at"] < retry_s:
         return
     job_set(mid, state="searching", detail="Kaiju is checking releases itself…", last_pick_at=now)
-    rels, good = await candidate_releases(mid, target, want)
+    rels, good = await candidate_releases(mid, target, want, d)
     if good:
-        await grab(mid, good[0], "Radarr hadn't grabbed anything" + (f" ({want} preferred after failures)" if want else ""))
+        why = "downgrade" if down else "Radarr hadn't grabbed anything"
+        await grab(mid, good[0], why + (f" ({want} preferred after failures)" if want else ""))
     else:
-        n = sum(1 for r in rels if reached(r["quality"]["quality"]["name"], target))
+        n = sum(1 for r in rels if reached(r["quality"]["quality"]["name"], target, d))
         await attention(j, f"No usable {target} release ({n} found, all rejected). Retrying every {c['retry_every_min']} min.")
 
 
@@ -756,14 +881,18 @@ async def monitor():
         t0 = time.time()
         if configured():
             try:
-                target = await target_quality()
+                targets = await all_targets()
             except Exception as e:
-                target = None
-                event("error", f"Couldn't read the upgrade profile from Radarr: {e}")
-            if target:
+                targets = {}
+                event("error", f"Couldn't read the quality profiles from Radarr: {e}")
+            if targets.get("up"):
                 with db() as con:
                     jobs = [dict(r) for r in con.execute("SELECT * FROM jobs WHERE state NOT IN ('done','cancelled')")]
                 for j in jobs:
+                    target = targets.get(j.get("direction") or "up")
+                    if not target:
+                        job_set(j["movie_id"], detail="Downgrades are off (Settings → Downgrading); not checking")
+                        continue
                     try:
                         await check(j, target)
                     except Exception as e:
@@ -783,7 +912,7 @@ async def adopt():
     now, n = time.time(), 0
     with db() as con:
         for m in movies:
-            if m.get("qualityProfileId") == c["profile_id"] and m.get("monitored") and not reached(file_quality(m), target):
+            if m.get("qualityProfileId") == c["profile_id"] and m.get("monitored") and not reached(file_quality(m), target, "up"):
                 n += con.execute("""INSERT OR IGNORE INTO jobs(movie_id,title,year,poster,state,detail,started,updated,last_progress_at)
                                     VALUES(?,?,?,?,'searching','Adopted from Radarr',?,?,?)""",
                                  (m["id"], m["title"], m.get("year"), poster(m), now, now, now)).rowcount
@@ -856,10 +985,11 @@ async def index():
 @app.get("/api/state")
 async def ui_state():
     """What the UI needs on load: setup status and the resolved target."""
-    out = {"configured": configured(), "version": VERSION, "target": None}
+    out = {"configured": configured(), "version": VERSION, "target": None, "down_target": None, "downgrades": downgrades_on()}
     if configured():
         try:
             out["target"] = await target_quality()
+            out["down_target"] = await target_quality("down")
         except Exception as e:
             out["error"] = str(e)
     return out
@@ -870,18 +1000,18 @@ async def search(q: str):
     words = q.lower().split()
     if not words:
         return []
-    target = await target_quality()
+    targets = await all_targets()
     hits = [m for m in await movies() if all(w in f"{m['title']} {m.get('year')}".lower() for w in words)]
     hits.sort(key=lambda m: (m.get("year") or 0))
     jm = jobs_map()
-    return [summary(m, target, jm) for m in hits[:40]]
+    return [summary(m, targets, jm) for m in hits[:40]]
 
 
 @app.get("/api/movies")
 async def all_movies():
-    target = await target_quality()
+    targets = await all_targets()
     jm = jobs_map()
-    out = [summary(m, target, jm) for m in await movies()]
+    out = [summary(m, targets, jm) for m in await movies()]
     out.sort(key=lambda m: (m.get("title") or "").lower().removeprefix("the "))
     return out
 
@@ -921,19 +1051,13 @@ async def settings_options():
     try:
         ps = await profiles()
         out["profiles"] = [{"value": p["id"], "label": p["name"]} for p in ps]
+        out["profiles_optional"] = [{"value": "", "label": "Off: no downgrades"}] + out["profiles"]
         c = cfg()
-        quals = next((profile_qualities(p) for p in ps if p["id"] == c["profile_id"]), [])
-        cutoff = None
-        try:
-            if c["profile_id"]:
-                saved_t = c["target_quality"]
-                c["target_quality"] = "cutoff"
-                cutoff = await target_quality()
-                c["target_quality"] = saved_t
-        except Exception:
-            pass
-        out["qualities"] = [{"value": "cutoff", "label": f"Profile cutoff{f' (currently {cutoff})' if cutoff else ''}"}] + \
-                           [{"value": q, "label": q} for q in reversed(quals)]
+        for kind, key in (("qualities", "profile_id"), ("down_qualities", "down_profile_id")):
+            p = next((p for p in ps if p["id"] == c[key]), None)
+            cutoff = _cutoff_name(p) if p else None
+            out[kind] = [{"value": "cutoff", "label": f"Profile cutoff{f' (currently {cutoff})' if cutoff else ''}"}] + \
+                        [{"value": q, "label": q} for q in reversed(profile_qualities(p) if p else [])]
         roots = await rget("/rootfolder")
         out["rootfolders"] = [{"value": "", "label": "Keep current folder"}] + [
             {"value": r["path"].rstrip("/"), "label": f"{r['path']}  ({r.get('freeSpace', 0) / 1e12:.1f} TB free)"} for r in roots]
@@ -999,11 +1123,18 @@ async def system_status():
         radarr = {"error": str(e)}
     with db() as con:
         counts = {r["state"]: r["n"] for r in con.execute("SELECT state, COUNT(*) n FROM jobs GROUP BY state")}
+        dirs = {f"{r['d']}_{r['state']}": r["n"] for r in con.execute(
+            "SELECT COALESCE(direction,'up') d, state, COUNT(*) n FROM jobs GROUP BY d, state")}
+        sp = con.execute("""SELECT COALESCE(direction,'up') d, COUNT(*) n, SUM(size_before - size_after) delta FROM jobs
+                            WHERE state='done' AND size_before IS NOT NULL AND size_after IS NOT NULL GROUP BY d""").fetchall()
+    space = {r["d"]: {"n": r["n"], "delta": r["delta"] or 0} for r in sp}
     disks = [{"path": r["path"].rstrip("/"), "free": r.get("freeSpace", 0), "total": r.get("totalSpace", 0),
-              "target": r["path"].rstrip("/") == c["root_folder"]} for r in roots]
+              "target": r["path"].rstrip("/") == c["root_folder"],
+              "down": bool(c["down_root_folder"]) and r["path"].rstrip("/") == c["down_root_folder"]} for r in roots]
     return {"version": VERSION, "python": platform.python_version(), "started": STATE["started"],
             "last_loop": STATE["last_loop"], "loop_ms": STATE["loop_ms"], "poll_seconds": c["poll_seconds"],
-            "last_error": STATE["last_error"], "jobs": counts, "disks": disks, "db": DB, "configured": configured(),
+            "last_error": STATE["last_error"], "jobs": counts, "jobs_by_direction": dirs, "space": space,
+            "downgrades": downgrades_on(), "down_root_folder": c["down_root_folder"], "disks": disks, "db": DB, "configured": configured(),
             "host": socket.gethostname(), "url_base": URL_BASE or "/", "auth": c["auth_method"],
             "mapped": (not c["root_folder"]) or bool(local_path(c["root_folder"])), "root_folder": c["root_folder"],
             "radarr": {"url": c["radarr_url"], "version": (radarr or {}).get("version"), "error": (radarr or {}).get("error"),
@@ -1018,7 +1149,14 @@ async def system_events():
 # ---- jobs
 @app.post("/api/upgrade/{mid}")
 async def upgrade(mid: int):
-    j = await start_upgrade(mid)
+    j = await start_job(mid, "up")
+    _movies["at"] = 0
+    return j
+
+
+@app.post("/api/downgrade/{mid}")
+async def downgrade(mid: int):
+    j = await start_job(mid, "down")
     _movies["at"] = 0
     return j
 
@@ -1042,7 +1180,10 @@ async def retry(mid: int):
             started=time.time(), last_progress_at=time.time())
     job_log(mid, "Retry requested")
     _movies["at"] = 0
-    await command("MoviesSearch", movieIds=[mid])
+    if (job_get(mid).get("direction") or "up") == "down":
+        asyncio.create_task(check_now(mid))
+    else:
+        await command("MoviesSearch", movieIds=[mid])
     return job_get(mid)
 
 
@@ -1055,15 +1196,16 @@ async def cancel(mid: int):
 
 @app.get("/api/jobs/{mid}/releases")
 async def releases(mid: int):
-    target = await target_quality()
+    d = ((job_get(mid) or {}).get("direction")) or "up"
+    target = await target_quality(d)
     rels = await rget("/release", timeout=240, movieId=mid)
-    pats = ok_rejections(target)
+    pats = ok_rejections(target, d)
     out = [{"guid": r["guid"], "indexerId": r["indexerId"], "title": r["title"], "protocol": r["protocol"],
             "size": r["size"], "seeders": r.get("seeders"), "rejections": r.get("rejections", []),
-            "ok": pick_ok(r, target, None, pats), "cf": [x["name"] for x in r.get("customFormats", [])],
+            "ok": pick_ok(r, target, None, pats, d), "cf": [x["name"] for x in r.get("customFormats", [])],
             "indexer": r.get("indexer"), "age": r.get("age"), "leechers": r.get("leechers"),
             "score": r.get("customFormatScore", 0), "languages": [l["name"] for l in r.get("languages", [])]}
-           for r in rels if reached(r["quality"]["quality"]["name"], target)]
+           for r in rels if reached(r["quality"]["quality"]["name"], target, d)]
     out.sort(key=lambda r: (not r["ok"], -(r["seeders"] or 0)))
     return out
 

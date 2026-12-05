@@ -1,6 +1,6 @@
 # 🦖 Kaiju
 
-**One-click quality upgrades for Radarr.**
+**One-click quality upgrades (and downgrades) for Radarr.**
 
 Pick a movie, hit **Upgrade**, and Kaiju does the rest: switches it to your upgrade profile, optionally moves it to another root folder (say, a 4K library), starts a search, then watches the download until the target quality is imported. If something gets stuck, Kaiju steps in or tells you.
 
@@ -23,6 +23,7 @@ It looks and feels like the *arr apps (dark theme, poster grid, Activity queue, 
 - **Fixes the DV false positive:** UHD Blu-ray remuxes always carry an HDR10 base layer, so a "DV (w/o HDR fallback)" rejection on a remux is wrong. Kaiju can ignore it, for remux targets only.
 - **Tells you when something needs a look** (stalled download, blocked import, nothing acceptable) via ntfy, Discord or a webhook.
 - **Interactive Search** for any upgrade, with Radarr's rejection reasons, and a "grab anyway" when you know better.
+- **Downgrades too:** swap a 90 GB remux for a 1080p encode to reclaim space, or for a version your devices play. Radarr never does this on its own; Kaiju grabs and imports the replacement, and the current file stays playable until then. Bulk downgrades show the space you'd reclaim, System shows the space freed so far, and Movies → Filter → **Downgrade candidates** suggests big files worth shrinking.
 
 Every behaviour can be switched off. With "Grab When Radarr Doesn't" off, Kaiju only changes the profile, starts the search and watches.
 
@@ -68,6 +69,7 @@ Everything is in the web UI under **Settings**, stored in `/config/kaiju.db`. Ex
 | Page | What's there |
 |---|---|
 | Upgrading | Quality profile, target quality (default: profile cutoff), root folder (default: keep current), move files, monitor, search on upgrade |
+| Downgrading | Downgrade profile (Off by default), target quality, root folder, move files, and the rules for Downgrade candidates (minimum file size, file age) |
 | Babysitting | Grab when Radarr doesn't, wait times, protocol failover, pushing blocked imports, stall detection |
 | Releases | Preferred protocol (default: same as Radarr), minimum seeders (default: same as Radarr), DV override, optional extra rules (advanced) |
 | Connect | ntfy, Discord, generic webhook, and which events notify |
@@ -104,6 +106,17 @@ The container user must be able to create folders there.
 3. **Downloading:** Kaiju follows Radarr's queue. Failed downloads are counted per protocol; with failover on, Kaiju's picks switch to the other protocol.
 4. **Importing:** if Radarr blocks the import only for overridable reasons, Kaiju runs a manual import.
 5. **Done:** when the file on disk reaches the target quality. With nothing usable or a stalled download, the upgrade is marked **Needs a look** and you're notified once.
+
+### Downgrades
+
+Radarr only ever replaces a file with a *better* one: switch a 4K movie to a 1080p profile and nothing happens, because the file on disk already beats the cutoff. So a downgrade works a little differently:
+
+1. Kaiju switches the movie to your **downgrade profile** (and root folder, if set).
+2. It searches right away and grabs the best release that fits the target, overriding only Radarr's "existing file is better" rejections. Your other rules (custom-format scores, seeders, extra rules) still apply.
+3. Radarr refuses to import it ("Not an upgrade for existing movie file"), so Kaiju runs the import itself. Radarr replaces the old file and sends it to its recycle bin, if you have one set.
+4. Done when the file on disk is the downgrade target; Kaiju records how much space it freed.
+
+Turn it on under **Settings → Downgrading** by picking a profile, e.g. your normal 1080p profile. Kaiju compares qualities using Radarr's own quality ranking, so profiles reordered by tools like Recyclarr work fine.
 
 Stopping an upgrade in Kaiju only stops tracking. Radarr keeps the profile, so switch it back in Radarr if you want to abandon it.
 
