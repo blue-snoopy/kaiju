@@ -4,4 +4,6 @@ data/
 *.db
 __pycache__/
 docker-compose*.yml
+docs/
+.github/
 README.md

@@ -264,8 +264,8 @@ async function api(path, opts) {
 function flash(msg) { const e = $("#err"); if (e) { e.textContent = msg; e.style.display = "block"; setTimeout(() => e.style.display = "none", 8000); } else alert(msg); }
 
 /* ---------- routing ---------- */
-const routes = { movies: viewMovies, queue: viewQueue, history: viewHistory, settings: viewSettings, system: viewSystem };
-const TOP = { movies:"movies", queue:"activity", history:"activity", settings:"settings", system:"system" };
+const routes = { movies: viewMovies, movie: async id => { await viewMovies(); if (+id) openMovie(+id); }, queue: viewQueue, history: viewHistory, settings: viewSettings, system: viewSystem };
+const TOP = { movies:"movies", movie:"movies", queue:"activity", history:"activity", settings:"settings", system:"system" };
 let curPath = "";
 function route() {
   const path = location.hash.replace(/^#\//, "") || "movies";
@@ -278,6 +278,7 @@ function route() {
   document.querySelectorAll("nav a[data-top]").forEach(a => a.classList.toggle("active", a.dataset.top === top));
   document.querySelectorAll("nav a.sub").forEach(a => { a.hidden = a.dataset.parent !== top; a.classList.toggle("active", path === a.dataset.p); });
   $("nav").classList.remove("open");
+  if (r !== "movie") $("#modalbg").style.display = "none";
   if (!APP.configured && r !== "settings" && r !== "system") { document.querySelectorAll("nav a.sub").forEach(x => x.hidden = true); return viewSetup(); }
   (routes[r] || viewMovies)(sub);
 }
@@ -405,8 +406,9 @@ async function openMovie(id) {
       <div id="isearch"></div>
     </div>`;
   $("#modalbg").style.display = "flex";
+  if (location.hash !== `#/movie/${id}`) history.replaceState(null, "", `#/movie/${id}`);
 }
-function closeModal() { $("#modalbg").style.display = "none"; }
+function closeModal() { $("#modalbg").style.display = "none"; if (location.hash.startsWith("#/movie/")) history.replaceState(null, "", "#/movies"); }
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); });
 async function upgradeOne(id, btn) {
   btn.disabled = true; btn.textContent = "Starting…";

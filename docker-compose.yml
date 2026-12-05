@@ -1,7 +1,7 @@
 # Example: Kaiju next to Radarr. Open http://<host>:7887 and follow the setup wizard.
 services:
   kaiju:
-    build: .                       # or a published image once there is one
+    image: ghcr.io/blue-snoopy/kaiju:latest   # or build it yourself: replace with `build: .`
     container_name: kaiju
     user: "1000:1000"              # match the owner of your media folders if you use "Move to root folder"
     environment:

@@ -6,6 +6,12 @@ Pick a movie, hit **Upgrade**, and Kaiju does the rest: switches it to your upgr
 
 It looks and feels like the *arr apps (dark theme, poster grid, Activity queue, Interactive Search, Settings, System), and it follows Radarr's own rules instead of inventing new ones.
 
+![Movies](docs/movies.png)
+
+| Movie details | Settings | First-run setup |
+|---|---|---|
+| ![Movie details](docs/movie.png) | ![Settings](docs/settings.png) | ![Setup wizard](docs/wizard.png) |
+
 ## What it does
 
 - **Upgrade in one click**, or select a whole collection and upgrade it at once.
@@ -25,7 +31,7 @@ Every behaviour can be switched off. With "Grab When Radarr Doesn't" off, Kaiju 
 ```yaml
 services:
   kaiju:
-    image: kaiju:local            # build with: docker build -t kaiju:local .
+    image: ghcr.io/blue-snoopy/kaiju:latest
     container_name: kaiju
     user: "1000:1000"
     volumes:
@@ -36,9 +42,10 @@ services:
 ```
 
 ```sh
-docker build -t kaiju:local .
 docker compose up -d
 ```
+
+Images are built for `linux/amd64` and `linux/arm64` (e.g. Raspberry Pi). To build it yourself instead: `docker build -t kaiju .`
 
 Open `http://<host>:7887`. The setup wizard asks for:
 
